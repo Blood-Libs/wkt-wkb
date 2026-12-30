@@ -1,0 +1,735 @@
+/// ISO/IEC 13249-3 WKB and PostGIS EWKB binary decoder, encoder, hex codec, and
+/// zero-allocation validator (`validate_wkb`).
+///
+/// Supports both Little-Endian (`NDR = 1`) and Big-Endian (`XDR = 0`), ISO WKB dimension
+/// offsets (`+1000` Z, `+2000` M, `+3000` ZM), PostGIS EWKB flags (`0x80000000` Z,
+/// `0x40000000` M, `0x20000000` SRID + `u32`), `POINT EMPTY` via `NaN` ordinates, anti-DoS
+/// pre-allocation bounds checks, single-allocation encoding via `wkb_encoded_len`, and
+/// zero-allocation validation verifiable with `@budget(max_heap_allocs: 0)`.
+namespace wkt_wkb
+
+/// PostGIS EWKB flag indicating presence of a Z elevation ordinate.
+pub const EWKB_Z_FLAG: u32 = 0x8000_0000u32
+/// PostGIS EWKB flag indicating presence of an M measure ordinate.
+pub const EWKB_M_FLAG: u32 = 0x4000_0000u32
+/// PostGIS EWKB flag indicating a 4-byte `u32` SRID immediately follows the type word.
+pub const EWKB_SRID_FLAG: u32 = 0x2000_0000u32
+
+/// Default maximum nesting depth for `GeometryCollection` in WKB/EWKB decoding.
+pub const DEFAULT_MAX_WKB_DEPTH: u64 = 64u64
+/// Default maximum cumulative coordinate count in WKB/EWKB decoding (anti-DoS ceiling).
+pub const DEFAULT_MAX_WKB_COORDS: u64 = 16_777_216u64
+
+/// Anti-DoS resource bounds applied by WKB/EWKB decoders and validators.
+@derive(Copy, Eq, Show)
+pub struct WkbLimits {
+    /// Maximum allowed `GeometryCollection` nesting depth (default `64`).
+    pub max_depth: u64 = DEFAULT_MAX_WKB_DEPTH,
+    /// Maximum allowed cumulative coordinates across all rings and sub-geometries (default `16_777_216`).
+    pub max_coords: u64 = DEFAULT_MAX_WKB_COORDS,
+}
+
+/// Default `WkbLimits` (`max_depth = 64`, `max_coords = 16_777_216`).
+@inline
+pub fn WkbLimits.default() -> WkbLimits {
+    WkbLimits {}
+}
+
+// ---------------------------------------------------------------------------
+// Low-level endian readers & header parser
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct WkbHeader {
+    priv endian: Endian,
+    priv geom_type: GeometryType,
+    priv dim: Dimension,
+    priv srid: Option<u32>,
+}
+
+@inline
+priv fn read_u8(bytes: [u8], mut pos: u64) -> u8 fails { WkbError } {
+    if pos >= bytes.len() {
+        fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    let b: u8 = bytes[pos]
+    pos += 1u64
+    b
+}
+
+@inline
+priv fn read_u32(bytes: [u8], mut pos: u64, endian: Endian) -> u32 fails { WkbError } {
+    if bytes.len() - pos < 4u64 {
+        fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    let raw: u32 = std.bytes.load_u32_le(bytes, pos)
+    pos += 4u64
+    match endian {
+        .Little => raw,
+        .Big => raw.swap_bytes(),
+    }
+}
+
+@inline
+priv fn read_f64(bytes: [u8], mut pos: u64, endian: Endian) -> f64 fails { WkbError } {
+    if bytes.len() - pos < 8u64 {
+        fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    let raw: u64 = std.bytes.load_u64_le(bytes, pos)
+    pos += 8u64
+    let bits: u64 = match endian {
+        .Little => raw,
+        .Big => raw.swap_bytes(),
+    }
+    std.f64.from_bits(bits)
+}
+
+priv fn read_header(bytes: [u8], mut pos: u64) -> WkbHeader fails { WkbError } {
+    let bo_off: u64 = pos
+    let bo: u8 = read_u8(bytes, mut pos)?
+    let .Some(endian) = Endian.from_byte(bo) else {
+        fail WkbError { byte_offset: bo_off, kind: .InvalidByteOrder }
+    }
+    let type_off: u64 = pos
+    let type_word: u32 = read_u32(bytes, mut pos, endian)?
+    let has_z_flag: bool = (type_word & EWKB_Z_FLAG) != 0u32
+    let has_m_flag: bool = (type_word & EWKB_M_FLAG) != 0u32
+    let has_srid_flag: bool = (type_word & EWKB_SRID_FLAG) != 0u32
+    let masked: u32 = type_word & 0x1FFF_FFFFu32
+    if masked > 3007u32 {
+        fail WkbError { byte_offset: type_off, kind: .InvalidGeometryType }
+    }
+    let iso_band: u32 = masked / 1000u32
+    let base_code: u32 = masked % 1000u32
+    let .Some(geom_type) = GeometryType.from_wkb_code(base_code) else {
+        fail WkbError { byte_offset: type_off, kind: .InvalidGeometryType }
+    }
+    let has_z: bool = has_z_flag || iso_band == 1u32 || iso_band == 3u32
+    let has_m: bool = has_m_flag || iso_band == 2u32 || iso_band == 3u32
+    let dim: Dimension = match (has_z, has_m) {
+        (true, true) => .XYZM,
+        (true, false) => .XYZ,
+        (false, true) => .XYM,
+        (false, false) => .XY,
+    }
+    let srid: Option<u32> = if has_srid_flag {
+        .Some(read_u32(bytes, mut pos, endian)?)
+    } else {
+        .None
+    }
+    WkbHeader { endian, geom_type, dim, srid }
+}
+
+@inline
+priv fn charge_coords(mut total_coords: u64, add: u64, at: u64, limits: WkbLimits) fails { WkbError } {
+    if add > limits.max_coords || total_coords > limits.max_coords - add {
+        fail WkbError { byte_offset: at, kind: .MaxCoordsExceeded }
+    }
+    total_coords += add
+}
+
+// ---------------------------------------------------------------------------
+// Zero-allocation WKB / EWKB validator
+// ---------------------------------------------------------------------------
+
+priv fn validate_coord_seq(
+    bytes: [u8],
+    mut pos: u64,
+    endian: Endian,
+    dim: Dimension,
+    mut total_coords: u64,
+    limits: WkbLimits,
+) fails { WkbError } {
+    let count_off: u64 = pos
+    let count: u64 = read_u32(bytes, mut pos, endian)?.to_u64()
+    let stride: u64 = dim.wkb_coord_bytes()
+    let rem: u64 = bytes.len() - pos
+    if count > rem / stride {
+        fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    charge_coords(mut total_coords, count, count_off, limits)?
+    pos += count * stride
+}
+
+priv fn validate_polygon_rings(
+    bytes: [u8],
+    mut pos: u64,
+    endian: Endian,
+    dim: Dimension,
+    mut total_coords: u64,
+    limits: WkbLimits,
+) fails { WkbError } {
+    let num_rings: u64 = read_u32(bytes, mut pos, endian)?.to_u64()
+    if num_rings > (bytes.len() - pos) / 4u64 {
+        fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    for _ in 0u64..num_rings {
+        validate_coord_seq(bytes, mut pos, endian, dim, mut total_coords, limits)?
+    }
+}
+
+priv fn validate_geom_at(
+    bytes: [u8],
+    mut pos: u64,
+    depth: u64,
+    mut total_coords: u64,
+    limits: WkbLimits,
+) -> (GeometryType, Dimension) fails { WkbError } {
+    let hdr_off: u64 = pos
+    let hdr: WkbHeader = read_header(bytes, mut pos)?
+    match hdr.geom_type {
+        .Point => {
+            let stride: u64 = hdr.dim.wkb_coord_bytes()
+            if bytes.len() - pos < stride {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            charge_coords(mut total_coords, 1u64, hdr_off, limits)?
+            pos += stride
+        },
+        .LineString => {
+            validate_coord_seq(bytes, mut pos, hdr.endian, hdr.dim, mut total_coords, limits)?
+        },
+        .Polygon => {
+            validate_polygon_rings(bytes, mut pos, hdr.endian, hdr.dim, mut total_coords, limits)?
+        },
+        .MultiPoint => {
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            let min_child: u64 = 5u64 + hdr.dim.wkb_coord_bytes()
+            if num > (bytes.len() - pos) / min_child {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            for _ in 0u64..num {
+                let child_off: u64 = pos
+                let (ct, cd) = validate_geom_at(bytes, mut pos, depth, mut total_coords, limits)?
+                if ct != .Point {
+                    fail WkbError { byte_offset: child_off, kind: .UnexpectedChildType }
+                }
+                if cd != hdr.dim {
+                    fail WkbError { byte_offset: child_off, kind: .DimensionMismatch }
+                }
+            }
+        },
+        .MultiLineString => {
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            if num > (bytes.len() - pos) / 9u64 {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            for _ in 0u64..num {
+                let child_off: u64 = pos
+                let (ct, cd) = validate_geom_at(bytes, mut pos, depth, mut total_coords, limits)?
+                if ct != .LineString {
+                    fail WkbError { byte_offset: child_off, kind: .UnexpectedChildType }
+                }
+                if cd != hdr.dim {
+                    fail WkbError { byte_offset: child_off, kind: .DimensionMismatch }
+                }
+            }
+        },
+        .MultiPolygon => {
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            if num > (bytes.len() - pos) / 9u64 {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            for _ in 0u64..num {
+                let child_off: u64 = pos
+                let (ct, cd) = validate_geom_at(bytes, mut pos, depth, mut total_coords, limits)?
+                if ct != .Polygon {
+                    fail WkbError { byte_offset: child_off, kind: .UnexpectedChildType }
+                }
+                if cd != hdr.dim {
+                    fail WkbError { byte_offset: child_off, kind: .DimensionMismatch }
+                }
+            }
+        },
+        .GeometryCollection => {
+            if depth >= limits.max_depth {
+                fail WkbError { byte_offset: hdr_off, kind: .MaxDepthExceeded }
+            }
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            if num > (bytes.len() - pos) / 9u64 {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            for _ in 0u64..num {
+                let _ = validate_geom_at(bytes, mut pos, depth + 1u64, mut total_coords, limits)?
+            }
+        },
+    }
+    (hdr.geom_type, hdr.dim)
+}
+
+/// Zero-allocation ISO WKB / PostGIS EWKB structural validator with custom anti-DoS `limits`.
+/// Guaranteed to perform zero heap allocations (`@budget(max_heap_allocs: 0)`).
+pub fn validate_wkb_with_limits(bytes: [u8], limits: WkbLimits) fails { WkbError } {
+    let pos: u64 = 0u64
+    let total_coords: u64 = 0u64
+    let _ = validate_geom_at(bytes, mut pos, 0u64, mut total_coords, limits)?
+    if pos != bytes.len() {
+        fail WkbError { byte_offset: pos, kind: .TrailingBytes }
+    }
+}
+
+/// Zero-allocation ISO WKB / PostGIS EWKB validator using default anti-DoS limits (`max_depth = 64`).
+/// Guaranteed to perform zero heap allocations (`@budget(max_heap_allocs: 0)`).
+@inline
+pub fn validate_wkb(bytes: [u8]) fails { WkbError } {
+    validate_wkb_with_limits(bytes, WkbLimits.default())?
+}
+
+// ---------------------------------------------------------------------------
+// WKB / EWKB Binary Decoder
+// ---------------------------------------------------------------------------
+
+priv fn read_coord(bytes: [u8], mut pos: u64, endian: Endian, dim: Dimension) -> Coord fails { WkbError } {
+    let x: f64 = read_f64(bytes, mut pos, endian)?
+    let y: f64 = read_f64(bytes, mut pos, endian)?
+    match dim {
+        .XY => Coord { x, y, z: .None, m: .None },
+        .XYZ => {
+            let z: f64 = read_f64(bytes, mut pos, endian)?
+            Coord { x, y, z: .Some(z), m: .None }
+        },
+        .XYM => {
+            let m: f64 = read_f64(bytes, mut pos, endian)?
+            Coord { x, y, z: .None, m: .Some(m) }
+        },
+        .XYZM => {
+            let z: f64 = read_f64(bytes, mut pos, endian)?
+            let m: f64 = read_f64(bytes, mut pos, endian)?
+            Coord { x, y, z: .Some(z), m: .Some(m) }
+        },
+    }
+}
+
+priv fn read_coord_vec(
+    bytes: [u8],
+    mut pos: u64,
+    endian: Endian,
+    dim: Dimension,
+    mut total_coords: u64,
+    limits: WkbLimits,
+) -> Vec<Coord> fails { WkbError } {
+    let count_off: u64 = pos
+    let count: u64 = read_u32(bytes, mut pos, endian)?.to_u64()
+    let stride: u64 = dim.wkb_coord_bytes()
+    if count > (bytes.len() - pos) / stride {
+        fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    charge_coords(mut total_coords, count, count_off, limits)?
+    let out: Vec<Coord> = Vec.with_capacity<Coord>(count)
+    for _ in 0u64..count {
+        out.push(read_coord(bytes, mut pos, endian, dim)?)
+    }
+    out
+}
+
+priv fn read_polygon_rings(
+    bytes: [u8],
+    mut pos: u64,
+    endian: Endian,
+    dim: Dimension,
+    mut total_coords: u64,
+    limits: WkbLimits,
+) -> Vec<Vec<Coord>> fails { WkbError } {
+    let num_rings: u64 = read_u32(bytes, mut pos, endian)?.to_u64()
+    if num_rings > (bytes.len() - pos) / 4u64 {
+        fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    let rings: Vec<Vec<Coord>> = Vec.with_capacity<Vec<Coord>>(num_rings)
+    for _ in 0u64..num_rings {
+        let ring: Vec<Coord> = read_coord_vec(bytes, mut pos, endian, dim, mut total_coords, limits)?
+        rings.push(move ring)
+    }
+    rings
+}
+
+priv fn decode_geom_at(
+    bytes: [u8],
+    mut pos: u64,
+    depth: u64,
+    mut total_coords: u64,
+    limits: WkbLimits,
+) -> Geometry fails { WkbError } {
+    let hdr_off: u64 = pos
+    let hdr: WkbHeader = read_header(bytes, mut pos)?
+    match hdr.geom_type {
+        .Point => {
+            let stride: u64 = hdr.dim.wkb_coord_bytes()
+            if bytes.len() - pos < stride {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            charge_coords(mut total_coords, 1u64, hdr_off, limits)?
+            let c: Coord = read_coord(bytes, mut pos, hdr.endian, hdr.dim)?
+            let opt: Option<Coord> = if c.is_all_nan() { .None } else { .Some(c) }
+            Geometry { dim: hdr.dim, srid: hdr.srid, kind: .Point(opt) }
+        },
+        .LineString => {
+            let coords: Vec<Coord> = read_coord_vec(bytes, mut pos, hdr.endian, hdr.dim, mut total_coords, limits)?
+            Geometry { dim: hdr.dim, srid: hdr.srid, kind: .LineString(move coords) }
+        },
+        .Polygon => {
+            let rings: Vec<Vec<Coord>> = read_polygon_rings(bytes, mut pos, hdr.endian, hdr.dim, mut total_coords, limits)?
+            Geometry { dim: hdr.dim, srid: hdr.srid, kind: .Polygon(move rings) }
+        },
+        .MultiPoint => {
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            let min_child: u64 = 5u64 + hdr.dim.wkb_coord_bytes()
+            if num > (bytes.len() - pos) / min_child {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            let pts: Vec<Option<Coord>> = Vec.with_capacity<Option<Coord>>(num)
+            for _ in 0u64..num {
+                let child_off: u64 = pos
+                let child: Geometry = decode_geom_at(bytes, mut pos, depth, mut total_coords, limits)?
+                match child.kind {
+                    .Point(opt) => {
+                        if child.dim != hdr.dim {
+                            fail WkbError { byte_offset: child_off, kind: .DimensionMismatch }
+                        }
+                        pts.push(opt)
+                    },
+                    _ => fail WkbError { byte_offset: child_off, kind: .UnexpectedChildType },
+                }
+            }
+            Geometry { dim: hdr.dim, srid: hdr.srid, kind: .MultiPoint(move pts) }
+        },
+        .MultiLineString => {
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            if num > (bytes.len() - pos) / 9u64 {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            let lines: Vec<Vec<Coord>> = Vec.with_capacity<Vec<Coord>>(num)
+            for _ in 0u64..num {
+                let child_off: u64 = pos
+                let child: Geometry = decode_geom_at(bytes, mut pos, depth, mut total_coords, limits)?
+                match child.kind {
+                    .LineString(coords) => {
+                        if child.dim != hdr.dim {
+                            fail WkbError { byte_offset: child_off, kind: .DimensionMismatch }
+                        }
+                        lines.push(move coords)
+                    },
+                    _ => fail WkbError { byte_offset: child_off, kind: .UnexpectedChildType },
+                }
+            }
+            Geometry { dim: hdr.dim, srid: hdr.srid, kind: .MultiLineString(move lines) }
+        },
+        .MultiPolygon => {
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            if num > (bytes.len() - pos) / 9u64 {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            let polys: Vec<Vec<Vec<Coord>>> = Vec.with_capacity<Vec<Vec<Coord>>>(num)
+            for _ in 0u64..num {
+                let child_off: u64 = pos
+                let child: Geometry = decode_geom_at(bytes, mut pos, depth, mut total_coords, limits)?
+                match child.kind {
+                    .Polygon(rings) => {
+                        if child.dim != hdr.dim {
+                            fail WkbError { byte_offset: child_off, kind: .DimensionMismatch }
+                        }
+                        polys.push(move rings)
+                    },
+                    _ => fail WkbError { byte_offset: child_off, kind: .UnexpectedChildType },
+                }
+            }
+            Geometry { dim: hdr.dim, srid: hdr.srid, kind: .MultiPolygon(move polys) }
+        },
+        .GeometryCollection => {
+            if depth >= limits.max_depth {
+                fail WkbError { byte_offset: hdr_off, kind: .MaxDepthExceeded }
+            }
+            let num: u64 = read_u32(bytes, mut pos, hdr.endian)?.to_u64()
+            if num > (bytes.len() - pos) / 9u64 {
+                fail WkbError { byte_offset: pos, kind: .UnexpectedEof }
+            }
+            let geoms: Vec<Geometry> = Vec.with_capacity<Geometry>(num)
+            for _ in 0u64..num {
+                let sub: Geometry = decode_geom_at(bytes, mut pos, depth + 1u64, mut total_coords, limits)?
+                geoms.push(move sub)
+            }
+            Geometry { dim: hdr.dim, srid: hdr.srid, kind: .GeometryCollection(move geoms) }
+        },
+    }
+}
+
+/// Decode a single ISO WKB or PostGIS EWKB geometry from a prefix of `bytes`, returning
+/// `(geometry, bytes_consumed)`.
+pub fn from_wkb_prefix(bytes: [u8], limits: WkbLimits) -> (Geometry, u64) fails { WkbError } {
+    let pos: u64 = 0u64
+    let total_coords: u64 = 0u64
+    let g: Geometry = decode_geom_at(bytes, mut pos, 0u64, mut total_coords, limits)?
+    (move g, pos)
+}
+
+/// Decode a complete ISO WKB or PostGIS EWKB buffer with custom anti-DoS `limits`.
+/// Rejects trailing bytes after the root geometry.
+pub fn from_wkb_with_limits(bytes: [u8], limits: WkbLimits) -> Geometry fails { WkbError } {
+    let (g, used) = from_wkb_prefix(bytes, limits)?
+    if used != bytes.len() {
+        fail WkbError { byte_offset: used, kind: .TrailingBytes }
+    }
+    g
+}
+
+/// Decode a complete ISO WKB or PostGIS EWKB buffer using default anti-DoS limits.
+@inline
+pub fn from_wkb(bytes: [u8]) -> Geometry fails { WkbError } {
+    from_wkb_with_limits(bytes, WkbLimits.default())?
+}
+
+// ---------------------------------------------------------------------------
+// Exact Encoded Length & Single-Allocation Binary Encoder
+// ---------------------------------------------------------------------------
+
+priv fn encoded_len_inner(geom: Geometry, ewkb: bool) -> u64 {
+    let stride: u64 = geom.dim.wkb_coord_bytes()
+    let hdr: u64 = 5u64 + (if ewkb && geom.srid.is_some() { 4u64 } else { 0u64 })
+    match geom.kind {
+        .Point(_) => hdr + stride,
+        .LineString(coords) => hdr + 4u64 + coords.len() * stride,
+        .Polygon(rings) => {
+            let total: u64 = hdr + 4u64
+            for ring in rings {
+                total += 4u64 + ring.len() * stride
+            }
+            total
+        },
+        .MultiPoint(pts) => hdr + 4u64 + pts.len() * (5u64 + stride),
+        .MultiLineString(lines) => {
+            let total: u64 = hdr + 4u64
+            for line in lines {
+                total += 5u64 + 4u64 + line.len() * stride
+            }
+            total
+        },
+        .MultiPolygon(polys) => {
+            let total: u64 = hdr + 4u64
+            for poly in polys {
+                total += 5u64 + 4u64
+                for ring in poly {
+                    total += 4u64 + ring.len() * stride
+                }
+            }
+            total
+        },
+        .GeometryCollection(geoms) => {
+            let total: u64 = hdr + 4u64
+            for sub in geoms {
+                total += encoded_len_inner(sub, ewkb)
+            }
+            total
+        },
+    }
+}
+
+/// Exact byte length of `geom` encoded as strict ISO WKB (independent of endianness).
+@inline
+pub fn wkb_encoded_len(geom: Geometry) -> u64 {
+    encoded_len_inner(geom, false)
+}
+
+/// Exact byte length of `geom` encoded as PostGIS EWKB (includes 4-byte SRIDs when present).
+@inline
+pub fn ewkb_encoded_len(geom: Geometry) -> u64 {
+    encoded_len_inner(geom, true)
+}
+
+@inline
+priv fn push_u32_endian(mut out: Vec<u8>, v: u32, endian: Endian) {
+    match endian {
+        .Little => out.push_u32_le(v),
+        .Big => out.push_u32_be(v),
+    }
+}
+
+@inline
+priv fn push_f64_endian(mut out: Vec<u8>, v: f64, endian: Endian) {
+    let bits: u64 = v.to_bits()
+    match endian {
+        .Little => out.push_u64_le(bits),
+        .Big => out.push_u64_be(bits),
+    }
+}
+
+@inline
+priv fn type_word_iso(t: GeometryType, dim: Dimension) -> u32 {
+    t.wkb_code() + dim.iso_wkb_offset()
+}
+
+@inline
+priv fn type_word_ewkb(t: GeometryType, dim: Dimension, has_srid: bool) -> u32 {
+    let code: u32 = t.wkb_code()
+    let z_bit: u32 = if dim.has_z() { EWKB_Z_FLAG } else { 0u32 }
+    let m_bit: u32 = if dim.has_m() { EWKB_M_FLAG } else { 0u32 }
+    let s_bit: u32 = if has_srid { EWKB_SRID_FLAG } else { 0u32 }
+    code | z_bit | m_bit | s_bit
+}
+
+@inline
+priv fn write_header(
+    mut out: Vec<u8>,
+    endian: Endian,
+    t: GeometryType,
+    dim: Dimension,
+    srid: Option<u32>,
+    ewkb: bool,
+) {
+    out.push_byte(endian.to_byte())
+    if ewkb {
+        let has_srid: bool = srid.is_some()
+        push_u32_endian(mut out, type_word_ewkb(t, dim, has_srid), endian)
+        if srid is .Some(id) {
+            push_u32_endian(mut out, id, endian)
+        }
+    } else {
+        push_u32_endian(mut out, type_word_iso(t, dim), endian)
+    }
+}
+
+priv fn write_coord_wkb(mut out: Vec<u8>, c: Coord, dim: Dimension, endian: Endian) {
+    push_f64_endian(mut out, c.x, endian)
+    push_f64_endian(mut out, c.y, endian)
+    match dim {
+        .XY => (),
+        .XYZ => push_f64_endian(mut out, c.z ?? 0.0, endian),
+        .XYM => push_f64_endian(mut out, c.m ?? 0.0, endian),
+        .XYZM => {
+            push_f64_endian(mut out, c.z ?? 0.0, endian)
+            push_f64_endian(mut out, c.m ?? 0.0, endian)
+        },
+    }
+}
+
+priv fn write_empty_point_wkb(mut out: Vec<u8>, dim: Dimension, endian: Endian) {
+    let nan: f64 = std.f64.NAN
+    let n: u64 = dim.coord_len()
+    for _ in 0u64..n {
+        push_f64_endian(mut out, nan, endian)
+    }
+}
+
+priv fn write_coord_vec_wkb(mut out: Vec<u8>, coords: Vec<Coord>, dim: Dimension, endian: Endian) {
+    push_u32_endian(mut out, coords.len().to_u32(), endian)
+    for c in coords {
+        write_coord_wkb(mut out, c, dim, endian)
+    }
+}
+
+priv fn write_polygon_rings_wkb(mut out: Vec<u8>, rings: Vec<Vec<Coord>>, dim: Dimension, endian: Endian) {
+    push_u32_endian(mut out, rings.len().to_u32(), endian)
+    for ring in rings {
+        write_coord_vec_wkb(mut out, ring, dim, endian)
+    }
+}
+
+priv fn encode_geom_into(geom: Geometry, endian: Endian, ewkb: bool, mut out: Vec<u8>) {
+    let dim: Dimension = geom.dim
+    write_header(mut out, endian, geom.geometry_type(), dim, geom.srid, ewkb)
+    match geom.kind {
+        .Point(opt) => match opt {
+            .None => write_empty_point_wkb(mut out, dim, endian),
+            .Some(c) => write_coord_wkb(mut out, c, dim, endian),
+        },
+        .LineString(coords) => write_coord_vec_wkb(mut out, coords, dim, endian),
+        .Polygon(rings) => write_polygon_rings_wkb(mut out, rings, dim, endian),
+        .MultiPoint(pts) => {
+            push_u32_endian(mut out, pts.len().to_u32(), endian)
+            for pt in pts {
+                write_header(mut out, endian, .Point, dim, .None, ewkb)
+                match pt {
+                    .None => write_empty_point_wkb(mut out, dim, endian),
+                    .Some(c) => write_coord_wkb(mut out, c, dim, endian),
+                }
+            }
+        },
+        .MultiLineString(lines) => {
+            push_u32_endian(mut out, lines.len().to_u32(), endian)
+            for line in lines {
+                write_header(mut out, endian, .LineString, dim, .None, ewkb)
+                write_coord_vec_wkb(mut out, line, dim, endian)
+            }
+        },
+        .MultiPolygon(polys) => {
+            push_u32_endian(mut out, polys.len().to_u32(), endian)
+            for poly in polys {
+                write_header(mut out, endian, .Polygon, dim, .None, ewkb)
+                write_polygon_rings_wkb(mut out, poly, dim, endian)
+            }
+        },
+        .GeometryCollection(geoms) => {
+            push_u32_endian(mut out, geoms.len().to_u32(), endian)
+            for sub in geoms {
+                encode_geom_into(sub, endian, ewkb, mut out)
+            }
+        },
+    }
+}
+
+/// Append ISO WKB bytes for `geom` into `out`.
+@inline
+pub fn to_wkb_into(geom: Geometry, endian: Endian, mut out: Vec<u8>) {
+    encode_geom_into(geom, endian, false, mut out)
+}
+
+/// Append PostGIS EWKB bytes for `geom` into `out`.
+@inline
+pub fn to_ewkb_into(geom: Geometry, endian: Endian, mut out: Vec<u8>) {
+    encode_geom_into(geom, endian, true, mut out)
+}
+
+/// Encode `geom` as strict ISO WKB in a single pre-allocated `Vec<u8>`.
+pub fn to_wkb(geom: Geometry, endian: Endian) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(wkb_encoded_len(geom))
+    encode_geom_into(geom, endian, false, mut out)
+    out
+}
+
+/// Encode `geom` as PostGIS EWKB in a single pre-allocated `Vec<u8>`.
+pub fn to_ewkb(geom: Geometry, endian: Endian) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(ewkb_encoded_len(geom))
+    encode_geom_into(geom, endian, true, mut out)
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Hex-Encoded WKB / EWKB (PostGIS canonical uppercase hex format)
+// ---------------------------------------------------------------------------
+
+/// Encode `geom` as uppercase hexadecimal ISO WKB.
+pub fn to_wkb_hex(geom: Geometry, endian: Endian) -> str {
+    let raw: Vec<u8> = to_wkb(geom, endian)
+    std.enc.hex_str_in(raw.view_of(), .Upper)
+}
+
+/// Encode `geom` as uppercase hexadecimal PostGIS EWKB (matching PostGIS `ST_AsEWKB` hex text).
+pub fn to_ewkb_hex(geom: Geometry, endian: Endian) -> str {
+    let raw: Vec<u8> = to_ewkb(geom, endian)
+    std.enc.hex_str_in(raw.view_of(), .Upper)
+}
+
+/// Decode hexadecimal ISO WKB or PostGIS EWKB bytes (case-insensitive ASCII hex) into a `Geometry`.
+pub fn from_wkb_hex_bytes(hex: [u8]) -> Geometry fails { WkbError } {
+    let n: u64 = hex.len()
+    if (n & 1u64) != 0u64 {
+        fail WkbError { byte_offset: n - 1u64, kind: .InvalidHex }
+    }
+    let raw: Vec<u8> = Vec.with_capacity<u8>(n >> 1u64)
+    let i: u64 = 0u64
+    while i < n {
+        let .Some(hi) = std.enc.hex_nibble(hex[i]) else {
+            fail WkbError { byte_offset: i, kind: .InvalidHex }
+        }
+        let .Some(lo) = std.enc.hex_nibble(hex[i + 1u64]) else {
+            fail WkbError { byte_offset: i + 1u64, kind: .InvalidHex }
+        }
+        raw.push((hi << 4u8) | lo)
+        i += 2u64
+    }
+    from_wkb(raw.view_of())?
+}
+
+/// Decode a hexadecimal ISO WKB or PostGIS EWKB string into a `Geometry`.
+@inline
+pub fn from_wkb_hex(hex: str) -> Geometry fails { WkbError } {
+    from_wkb_hex_bytes(hex)?
+}

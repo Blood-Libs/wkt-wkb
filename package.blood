@@ -1,0 +1,8 @@
+/// Pure Blood OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON bridge.
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies, freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "wkt_wkb"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

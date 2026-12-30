@@ -1,0 +1,421 @@
+/// Comprehensive WKT and PostGIS EWKT unit tests ported from `georust/wkt` plus EWKT SRID,
+/// error-offset diagnostics, depth limits, geometry utilities, and zero-alloc `infer_type_bytes`.
+namespace wkt_wkb
+
+// ---------------------------------------------------------------------------
+// Zero-allocation proof for `infer_type_bytes`
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_infer_all() -> bool fails { WktError } {
+    let (t1, d1) = infer_type_bytes(b"POINT (10 20.1)")?
+    let (t2, d2) = infer_type_bytes(b"POINT Z EMPTY")?
+    let (t3, d3) = infer_type_bytes(b"  srid=4326; linestring zm (0 0 1 2, 3 4 5 6)")?
+    let (t4, d4) = infer_type_bytes(b"MULTIPOLYGONM EMPTY")?
+    let (t5, d5) = infer_type_bytes(b"geometrycollection (point(1 2))")?
+    t1 == .Point && d1 == .XY
+        && t2 == .Point && d2 == .XYZ
+        && t3 == .LineString && d3 == .XYZM
+        && t4 == .MultiPolygon && d4 == .XYM
+        && t5 == .GeometryCollection && d5 == .XY
+}
+
+test "wkt: infer_type_bytes zero heap allocations (@budget)" {
+    assert zero_alloc_infer_all()?
+}
+
+// ---------------------------------------------------------------------------
+// Point tests (ported from georust/wkt types/point.rs & lib.rs)
+// ---------------------------------------------------------------------------
+
+test "wkt: point XY, Z, M, ZM, fused suffix, and whitespace" {
+    let p2d: Geometry = parse_wkt("POINT (10 -20.1)")?
+    assert p2d.dim == .XY
+    assert p2d.srid.is_none()
+    assert p2d.geometry_type() == .Point
+    assert !p2d.is_empty()
+    assert p2d.coord_count() == 1u64
+    assert geom_eq(p2d, Geometry.point(Coord.xy(10.0, -20.1)))
+    assert to_wkt(p2d) == "POINT(10 -20.1)"
+
+    let pz: Geometry = parse_wkt("POINT Z(-117 33 10)")?
+    assert pz.dim == .XYZ
+    assert geom_eq(pz, Geometry.point(Coord.xyz(-117.0, 33.0, 10.0)))
+    assert to_wkt(pz) == "POINT Z(-117 33 10)"
+
+    let pz_fused: Geometry = parse_wkt("POINTZ(-117 33 10)")?
+    assert geom_eq(pz, pz_fused)
+
+    let pm: Geometry = parse_wkt("POINT M (10 20.1 80)")?
+    assert pm.dim == .XYM
+    assert geom_eq(pm, Geometry.point(Coord.xym(10.0, 20.1, 80.0)))
+    assert to_wkt(pm) == "POINT M(10 20.1 80)"
+
+    let pm_fused: Geometry = parse_wkt("pointm(10 20.1 80)")?
+    assert geom_eq(pm, pm_fused)
+
+    let pzm: Geometry = parse_wkt("POINT ZM (10 20.1 5 80)")?
+    assert pzm.dim == .XYZM
+    assert geom_eq(pzm, Geometry.point(Coord.xyzm(10.0, 20.1, 5.0, 80.0)))
+    assert to_wkt(pzm) == "POINT ZM(10 20.1 5 80)"
+
+    let pzm_fused: Geometry = parse_wkt("PointZM(10 20.1 5 80)")?
+    assert geom_eq(pzm, pzm_fused)
+
+    let pws: Geometry = parse_wkt(" \n\t\rPOINT \n\t\r( \n\r\t10 \n\t\r-20 \n\t\r) \n\t\r")?
+    assert geom_eq(pws, Geometry.point(Coord.xy(10.0, -20.0)))
+}
+
+test "wkt: point EMPTY across all 4 dimensions and case-insensitivity" {
+    let e_xy: Geometry = parse_wkt("point EMPTY")?
+    assert e_xy.dim == .XY && e_xy.is_empty() && e_xy.coord_count() == 0u64
+    assert to_wkt(e_xy) == "POINT EMPTY"
+
+    let e_z: Geometry = parse_wkt("POINT Z EMPTY")?
+    assert e_z.dim == .XYZ && e_z.is_empty()
+    assert to_wkt(e_z) == "POINT Z EMPTY"
+
+    let e_zf: Geometry = parse_wkt("POINTZ EMPTY")?
+    assert geom_eq(e_z, e_zf)
+
+    let e_m: Geometry = parse_wkt("POINT M EMPTY")?
+    assert e_m.dim == .XYM && e_m.is_empty()
+    assert to_wkt(e_m) == "POINT M EMPTY"
+
+    let e_zm: Geometry = parse_wkt("POINT ZM EMPTY")?
+    assert e_zm.dim == .XYZM && e_zm.is_empty()
+    assert to_wkt(e_zm) == "POINT ZM EMPTY"
+}
+
+test "wkt: numeric formats (+4.2, .4, scientific, -0, NaN, inf, -inf, Infinity)" {
+    let p_plus: Geometry = parse_wkt("POINT (+4.2 .4)")?
+    assert geom_eq(p_plus, Geometry.point(Coord.xy(4.2, 0.4)))
+
+    let p_sci: Geometry = parse_wkt("POINT (1.5e-7 -2.25E+4)")?
+    assert geom_eq(p_sci, Geometry.point(Coord.xy(1.5e-7, -22500.0)))
+
+    let p_nf: Geometry = Geometry.point(Coord.xyz(std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY))
+    let txt: str = to_wkt(p_nf)
+    assert txt == "POINT Z(NaN inf -inf)"
+    let reparsed: Geometry = parse_wkt(txt)?
+    assert geom_eq(p_nf, reparsed)
+
+    let p_inf_words: Geometry = parse_wkt("POINT ZM(nan +inf -Infinity Infinity)")?
+    match p_inf_words.kind {
+        .Point(.Some(c)) => {
+            assert c.x.is_nan()
+            assert c.y == std.f64.INFINITY
+            assert c.z == .Some(std.f64.NEG_INFINITY)
+            assert c.m == .Some(std.f64.INFINITY)
+        },
+        _ => assert false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LineString, LinearRing, and Polygon tests
+// ---------------------------------------------------------------------------
+
+test "wkt: linestring, linearring alias, dimensions, and empty" {
+    let ls: Geometry = parse_wkt("LINESTRING (10 -20, -0 -0.5)")?
+    assert ls.dim == .XY
+    assert ls.coord_count() == 2u64
+    assert to_wkt(parse_wkt("LINESTRING(10 20, 20 30)")?) == "LINESTRING(10 20,20 30)"
+
+    let lr: Geometry = parse_wkt("linearring (10 20, 30 40)")?
+    assert lr.geometry_type() == .LineString
+    assert to_wkt(lr) == "LINESTRING(10 20,30 40)"
+
+    let ls_z: Geometry = parse_wkt("LINESTRING Z (-117 33 2, -116 34 4)")?
+    assert ls_z.dim == .XYZ && to_wkt(ls_z) == "LINESTRING Z(-117 33 2,-116 34 4)"
+
+    let ls_m: Geometry = parse_wkt("LINESTRING M (-117 33 2, -116 34 4)")?
+    assert ls_m.dim == .XYM && to_wkt(ls_m) == "LINESTRING M(-117 33 2,-116 34 4)"
+
+    let ls_zm: Geometry = parse_wkt("LINESTRINGZM (-117 33 2 3, -116 34 4 5)")?
+    assert ls_zm.dim == .XYZM && to_wkt(ls_zm) == "LINESTRING ZM(-117 33 2 3,-116 34 4 5)"
+
+    assert to_wkt(parse_wkt("LINESTRING EMPTY")?) == "LINESTRING EMPTY"
+    assert to_wkt(parse_wkt("LINESTRING Z EMPTY")?) == "LINESTRING Z EMPTY"
+    assert to_wkt(parse_wkt("LINESTRING M EMPTY")?) == "LINESTRING M EMPTY"
+    assert to_wkt(parse_wkt("LINESTRING ZM EMPTY")?) == "LINESTRING ZM EMPTY"
+}
+
+test "wkt: polygon with holes, empty polygon, and empty interior ring" {
+    let poly: Geometry = parse_wkt("POLYGON ((0 0, 20 40, 40 0, 0 0), (5 5, 20 30, 30 5, 5 5))")?
+    assert poly.dim == .XY
+    assert poly.coord_count() == 8u64
+    assert to_wkt(poly) == "POLYGON((0 0,20 40,40 0,0 0),(5 5,20 30,30 5,5 5))"
+
+    let empty_hole: Geometry = parse_wkt("POLYGON((0 0, 10 0, 10 10, 0 0), EMPTY, (1 1, 2 1, 2 2, 1 1))")?
+    let serialized: str = to_wkt(empty_hole)
+    assert serialized == "POLYGON((0 0,10 0,10 10,0 0),EMPTY,(1 1,2 1,2 2,1 1))"
+    assert geom_eq(empty_hole, parse_wkt(serialized)?)
+
+    assert to_wkt(parse_wkt("POLYGON EMPTY")?) == "POLYGON EMPTY"
+    assert to_wkt(parse_wkt("POLYGON Z EMPTY")?) == "POLYGON Z EMPTY"
+    assert to_wkt(parse_wkt("POLYGON M EMPTY")?) == "POLYGON M EMPTY"
+    assert to_wkt(parse_wkt("POLYGON ZM EMPTY")?) == "POLYGON ZM EMPTY"
+}
+
+// ---------------------------------------------------------------------------
+// MultiPoint (ISO parens, PostGIS flat, mixed, EMPTY members), MultiLineString, MultiPolygon
+// ---------------------------------------------------------------------------
+
+test "wkt: multipoint ISO, PostGIS, mixed parens, ZM, and EMPTY members" {
+    let iso: Geometry = parse_wkt("MULTIPOINT ((8 4), (4 0))")?
+    let pg: Geometry = parse_wkt("MULTIPOINT (8 4, 4 0)")?
+    let mixed: Geometry = parse_wkt("MULTIPOINT (8 4, (4 0))")?
+    assert geom_eq(iso, pg)
+    assert geom_eq(iso, mixed)
+    assert to_wkt(iso) == "MULTIPOINT((8 4),(4 0))"
+
+    let zm_flat: Geometry = parse_wkt("MULTIPOINT ZM (0 0 4 3, 1 2 4 5)")?
+    let zm_iso: Geometry = parse_wkt("MULTIPOINT ZM ((0 0 4 3), (1 2 4 5))")?
+    assert geom_eq(zm_flat, zm_iso)
+    assert to_wkt(zm_flat) == "MULTIPOINT ZM((0 0 4 3),(1 2 4 5))"
+
+    let with_empty_1: Geometry = parse_wkt("MULTIPOINT(1 2, EMPTY)")?
+    let with_empty_2: Geometry = parse_wkt("MULTIPOINT((1 2), EMPTY)")?
+    assert geom_eq(with_empty_1, with_empty_2)
+    assert to_wkt(with_empty_1) == "MULTIPOINT((1 2),EMPTY)"
+    assert geom_eq(with_empty_1, parse_wkt(to_wkt(with_empty_1))?)
+
+    let z_empty_m: Geometry = parse_wkt("MULTIPOINT Z((1 2 3),EMPTY)")?
+    assert to_wkt(z_empty_m) == "MULTIPOINT Z((1 2 3),EMPTY)"
+
+    assert to_wkt(parse_wkt("MULTIPOINT EMPTY")?) == "MULTIPOINT EMPTY"
+    assert to_wkt(parse_wkt("MULTIPOINT Z EMPTY")?) == "MULTIPOINT Z EMPTY"
+    assert to_wkt(parse_wkt("MULTIPOINT M EMPTY")?) == "MULTIPOINT M EMPTY"
+    assert to_wkt(parse_wkt("MULTIPOINT ZM EMPTY")?) == "MULTIPOINT ZM EMPTY"
+}
+
+test "wkt: multilinestring and multipolygon with empty members" {
+    let mls: Geometry = parse_wkt("MULTILINESTRING ((10.1 20.2, 30.3 40.4), (50.5 60.6, 70.7 80.8))")?
+    assert to_wkt(mls) == "MULTILINESTRING((10.1 20.2,30.3 40.4),(50.5 60.6,70.7 80.8))"
+
+    let mls_e: Geometry = parse_wkt("MULTILINESTRING(EMPTY, (0 0, 1 1))")?
+    assert to_wkt(mls_e) == "MULTILINESTRING(EMPTY,(0 0,1 1))"
+    assert geom_eq(mls_e, parse_wkt(to_wkt(mls_e))?)
+
+    let mls_z: Geometry = parse_wkt("MULTILINESTRING Z ((0 0 1, 1 1 2), EMPTY)")?
+    assert to_wkt(mls_z) == "MULTILINESTRING Z((0 0 1,1 1 2),EMPTY)"
+
+    let mp: Geometry = parse_wkt("MULTIPOLYGON(((0 0, 20 40, 40 0, 0 0), (5 5, 20 30, 30 5, 5 5)), ((40 40, 20 45, 45 30, 40 40)))")?
+    assert to_wkt(mp) == "MULTIPOLYGON(((0 0,20 40,40 0,0 0),(5 5,20 30,30 5,5 5)),((40 40,20 45,45 30,40 40)))"
+
+    let mp_e: Geometry = parse_wkt("MULTIPOLYGON(((0 0, 10 0, 10 10, 0 0), EMPTY), EMPTY)")?
+    assert to_wkt(mp_e) == "MULTIPOLYGON(((0 0,10 0,10 10,0 0),EMPTY),EMPTY)"
+    assert geom_eq(mp_e, parse_wkt(to_wkt(mp_e))?)
+
+    let mp_z: Geometry = parse_wkt("MULTIPOLYGON Z (((0 0 1, 1 0 1, 1 1 1, 0 0 1), EMPTY))")?
+    assert to_wkt(mp_z) == "MULTIPOLYGON Z(((0 0 1,1 0 1,1 1 1,0 0 1),EMPTY))"
+    assert geom_eq(mp_z, parse_wkt(to_wkt(mp_z))?)
+}
+
+// ---------------------------------------------------------------------------
+// GeometryCollection & Nesting Depth Boundary
+// ---------------------------------------------------------------------------
+
+test "wkt: geometrycollection with all 7 types, empties, siblings, and nested members" {
+    let full_wkt: str = "GEOMETRYCOLLECTION(POINT(10 20),MULTIPOINT((10.1 20.2),(30.3 40.4)),LINESTRING(10 20,30 40),POLYGON((0 0,20 40,40 0,0 0)),MULTILINESTRING((10.1 20.2,30.3 40.4),(50.5 60.6,70.7 80.8)),MULTIPOLYGON(((0 0,20 40,40 0,0 0)),((40 40,20 45,45 30,40 40))))"
+    let g: Geometry = parse_wkt(full_wkt)?
+    assert to_wkt(g) == full_wkt
+
+    let empties: str = "GEOMETRYCOLLECTION(POINT(1 2),POINT EMPTY,LINESTRING EMPTY,POLYGON EMPTY,MULTIPOINT EMPTY,GEOMETRYCOLLECTION EMPTY)"
+    let ge: Geometry = parse_wkt(empties)?
+    assert to_wkt(ge) == empties
+
+    let multi_empty: Geometry = parse_wkt("GEOMETRYCOLLECTION(MULTIPOINT(1 2, EMPTY), MULTILINESTRING(EMPTY, (0 0, 1 1)), MULTIPOLYGON(EMPTY, ((0 0, 1 0, 1 1, 0 0))))")?
+    assert to_wkt(multi_empty) == "GEOMETRYCOLLECTION(MULTIPOINT((1 2),EMPTY),MULTILINESTRING(EMPTY,(0 0,1 1)),MULTIPOLYGON(EMPTY,((0 0,1 0,1 1,0 0))))"
+
+    // Sibling nesting does not accumulate depth
+    let wide: std.text.Builder = std.text.Builder.with_capacity(2048u64)
+    wide.push_str("GEOMETRYCOLLECTION(")
+    for i in 0u64..50u64 {
+        if i > 0u64 { wide.push_byte(',') }
+        wide.push_str("GEOMETRYCOLLECTION(POINT(1 2))")
+    }
+    wide.push_byte(')')
+    let gw: Geometry = parse_wkt(wide.finish())?
+    assert gw.coord_count() == 50u64
+}
+
+test "wkt: geometrycollection depth limit exact boundary (64 ok, 65 fails)" {
+    let ok_b: std.text.Builder = std.text.Builder.with_capacity(2048u64)
+    for _ in 0u64..MAX_WKT_DEPTH {
+        ok_b.push_str("GEOMETRYCOLLECTION(")
+    }
+    ok_b.push_str("POINT(0 0)")
+    for _ in 0u64..MAX_WKT_DEPTH {
+        ok_b.push_byte(')')
+    }
+    let ok_g: Geometry = parse_wkt(ok_b.finish())?
+    assert ok_g.coord_count() == 1u64
+
+    let bad_b: std.text.Builder = std.text.Builder.with_capacity(2048u64)
+    for _ in 0u64..(MAX_WKT_DEPTH + 1u64) {
+        bad_b.push_str("GEOMETRYCOLLECTION Z(")
+    }
+    bad_b.push_str("POINT Z(1 2 3)")
+    for _ in 0u64..(MAX_WKT_DEPTH + 1u64) {
+        bad_b.push_byte(')')
+    }
+    let err: Result<Geometry, WktError> = try parse_wkt(bad_b.finish())
+    match err {
+        .Err(e) => assert e.kind == .MaxDepthExceeded,
+        .Ok(_) => assert false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PostGIS EWKT SRID & Builder reuse
+// ---------------------------------------------------------------------------
+
+test "wkt: PostGIS EWKT SRID prefix parsing and writing" {
+    let g: Geometry = parse_ewkt("SRID=4326;POINT(-46.633308 -23.55052)")?
+    assert g.srid == .Some(4326u32)
+    assert g.dim == .XY
+    assert to_ewkt(g) == "SRID=4326;POINT(-46.633308 -23.55052)"
+    assert to_wkt(g) == "POINT(-46.633308 -23.55052)"
+
+    let g_case: Geometry = parse_wkt("  srid = 3857 ;  POLYGON Z ((0 0 1, 1 0 1, 1 1 1, 0 0 1)) ")?
+    assert g_case.srid == .Some(3857u32)
+    assert to_ewkt(g_case) == "SRID=3857;POLYGON Z((0 0 1,1 0 1,1 1 1,0 0 1))"
+
+    let g_no_srid: Geometry = parse_wkt("POINT(1 2)")?
+    assert to_ewkt(g_no_srid) == "POINT(1 2)"
+
+    // Direct Builder reuse via to_wkt_into / to_ewkt_into
+    let b: std.text.Builder = std.text.Builder.with_capacity(128u64)
+    to_ewkt_into(g, mut b)
+    assert b.to_str() == "SRID=4326;POINT(-46.633308 -23.55052)"
+    b.clear()
+    to_wkt_into(g, mut b)
+    assert b.finish() == "POINT(-46.633308 -23.55052)"
+}
+
+// ---------------------------------------------------------------------------
+// Error cases & byte offsets
+// ---------------------------------------------------------------------------
+
+test "wkt: syntax, trailing input, invalid numbers, non-ASCII, and bad SRID errors" {
+    let trailing_cases: [str; 6] = [
+        "POINT (10 20) x",
+        "POINT (10 20))",
+        "POINT (10 20),POINT (30 40)",
+        "POINT EMPTY 1",
+        "LINESTRING (1 2, 3 4) (5 6)",
+        "GEOMETRYCOLLECTION (POINT (1 2)) ,",
+    ]
+    for s in trailing_cases {
+        match try parse_wkt(s) {
+            .Err(e) => assert e.kind == .UnexpectedTrailingInput,
+            .Ok(_) => assert false,
+        }
+    }
+
+    match try parse_wkt("") {
+        .Err(e) => assert e.kind == .EmptyInput && e.byte_offset == 0u64,
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("   \t\n") {
+        .Err(e) => assert e.kind == .EmptyInput,
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINT (10 20.1A)") {
+        .Err(e) => assert e.kind == .InvalidNumber && e.byte_offset == 10u64,
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINT ()") {
+        .Err(e) => assert e.kind == .ExpectedNumber(.X),
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINT (10)") {
+        .Err(e) => assert e.kind == .ExpectedNumber(.Y),
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINT Z (10 20)") {
+        .Err(e) => assert e.kind == .ExpectedNumber(.Z),
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINT M (10 20)") {
+        .Err(e) => assert e.kind == .ExpectedNumber(.M),
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINT 10") {
+        .Err(e) => assert e.kind == .UnexpectedDimensionWord,
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("CIRCLE (1 2)") {
+        .Err(e) => assert e.kind == .InvalidType && e.byte_offset == 0u64,
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("¾ (1 2)") {
+        .Err(e) => assert e.kind == .NonAsciiWord,
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINT (10 20") {
+        .Err(e) => assert e.kind == .MissingCloseParen,
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt("POINTZ Z (1 2 3)") {
+        .Err(e) => assert e.kind == .MissingOpenParen,
+        .Ok(_) => assert false,
+    }
+
+    let bad_srids: [str; 5] = [
+        "SRID=;POINT(1 2)",
+        "SRID=-1;POINT(1 2)",
+        "SRID=4294967296;POINT(1 2)",
+        "SRID=4326 POINT(1 2)",
+        "SRID=abc;POINT(1 2)",
+    ]
+    for s in bad_srids {
+        match try parse_ewkt(s) {
+            .Err(e) => assert e.kind == .InvalidSrid,
+            .Ok(_) => assert false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Geometry utilities (bbox, coord_count, is_empty, geom_eq)
+// ---------------------------------------------------------------------------
+
+test "types: bbox, contains, intersects, coord_count, is_empty, and geom_eq" {
+    let empty_p: Geometry = parse_wkt("POINT EMPTY")?
+    assert empty_p.bbox().is_none()
+    assert empty_p.is_empty()
+    assert empty_p.coord_count() == 0u64
+
+    let gc: Geometry = parse_wkt("GEOMETRYCOLLECTION(POINT(-5 10),LINESTRING(0 -3, 12 4),POLYGON((2 2, 8 2, 8 9, 2 2)))")?
+    assert gc.coord_count() == 7u64
+    assert !gc.is_empty()
+    let .Some(bb) = gc.bbox() else { assert false; return () }
+    assert bb.min_x == -5.0 && bb.min_y == -3.0 && bb.max_x == 12.0 && bb.max_y == 10.0
+    assert bb.contains(0.0, 0.0)
+    assert bb.contains(-5.0, 10.0)
+    assert !bb.contains(13.0, 0.0)
+    assert bb.intersects(BBox { min_x: 10.0, min_y: 8.0, max_x: 20.0, max_y: 20.0 })
+    assert !bb.intersects(BBox { min_x: 20.0, min_y: 20.0, max_x: 30.0, max_y: 30.0 })
+
+    // geom_eq distinguishes dim and srid
+    let a: Geometry = parse_ewkt("SRID=4326;POINT(1 2)")?
+    let b: Geometry = parse_ewkt("SRID=3857;POINT(1 2)")?
+    assert !geom_eq(a, b)
+    assert geom_eq(a, Geometry.point(Coord.xy(1.0, 2.0)).with_srid(4326u32))
+
+    // Error .format() diagnostics and embedded NUL rejection
+    match try parse_wkt_bytes(b"POINT(1 2)\x00extra") {
+        .Err(e) => {
+            assert e.kind == .UnexpectedTrailingInput && e.byte_offset == 10u64
+            assert e.format().contains("10")
+        },
+        .Ok(_) => assert false,
+    }
+    match try parse_wkt_bytes(b"POINT(1 2\x00)") {
+        .Err(e) => assert e.kind == .MissingCloseParen && e.byte_offset == 9u64,
+        .Ok(_) => assert false,
+    }
+}

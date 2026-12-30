@@ -1,0 +1,254 @@
+/// Property-based and fuzz tests powered by `std.Tape`:
+/// verifies Geometry -> WKT -> Geometry -> WKB(LE/BE) -> EWKB -> Geometry roundtrips,
+/// GeoJSON roundtrips, encoded-length exactness, `validate_wkb` / `from_wkb` differential parity,
+/// `bbox` / `coord_count` invariants, and trap-free parsing on arbitrary byte slices.
+namespace wkt_wkb
+
+priv fn draw_bytes(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let n: u64 = t.pick(max_len + 1u64)
+    let out: Vec<u8> = Vec.with_capacity<u8>(n)
+    for _ in 0u64..n {
+        out.push(t.pick(256u64).to_u8())
+    }
+    out
+}
+
+priv fn draw_dim(mut t: std.Tape) -> Dimension {
+    match t.pick(4u64) {
+        0u64 => .XY,
+        1u64 => .XYZ,
+        2u64 => .XYM,
+        _ => .XYZM,
+    }
+}
+
+priv fn draw_srid(mut t: std.Tape) -> Option<u32> {
+    match t.pick(4u64) {
+        0u64 => .None,
+        1u64 => .Some(4326u32),
+        2u64 => .Some(3857u32),
+        _ => .Some(t.pick(100_000u64).to_u32()),
+    }
+}
+
+priv fn draw_f64(mut t: std.Tape) -> f64 {
+    let raw: i64 = t.pick(200_001u64).to_i64() - 100_000i64
+    raw.to_f64() / 64.0
+}
+
+priv fn draw_coord(mut t: std.Tape, dim: Dimension) -> Coord {
+    let x: f64 = draw_f64(mut t)
+    let y: f64 = draw_f64(mut t)
+    match dim {
+        .XY => Coord.xy(x, y),
+        .XYZ => Coord.xyz(x, y, draw_f64(mut t)),
+        .XYM => Coord.xym(x, y, draw_f64(mut t)),
+        .XYZM => Coord.xyzm(x, y, draw_f64(mut t), draw_f64(mut t)),
+    }
+}
+
+priv fn draw_coord_vec(mut t: std.Tape, dim: Dimension, max_n: u64) -> Vec<Coord> {
+    let n: u64 = t.pick(max_n + 1u64)
+    let out: Vec<Coord> = Vec.with_capacity<Coord>(n)
+    for _ in 0u64..n {
+        out.push(draw_coord(mut t, dim))
+    }
+    out
+}
+
+priv fn draw_rings(mut t: std.Tape, dim: Dimension, max_rings: u64) -> Vec<Vec<Coord>> {
+    let n: u64 = t.pick(max_rings + 1u64)
+    let out: Vec<Vec<Coord>> = Vec.with_capacity<Vec<Coord>>(n)
+    for _ in 0u64..n {
+        let r: Vec<Coord> = draw_coord_vec(mut t, dim, 5u64)
+        out.push(move r)
+    }
+    out
+}
+
+priv fn draw_geometry(mut t: std.Tape, depth: u64, allow_srid: bool) -> Geometry {
+    let dim: Dimension = draw_dim(mut t)
+    let srid: Option<u32> = if allow_srid { draw_srid(mut t) } else { .None }
+    let max_kind: u64 = if depth == 0u64 { 6u64 } else { 7u64 }
+    let kind_pick: u64 = t.pick(max_kind)
+    match kind_pick {
+        0u64 => {
+            let opt: Option<Coord> = if t.pick(4u64) == 0u64 { .None } else { .Some(draw_coord(mut t, dim)) }
+            Geometry { dim, srid, kind: .Point(opt) }
+        },
+        1u64 => {
+            let coords: Vec<Coord> = draw_coord_vec(mut t, dim, 6u64)
+            Geometry { dim, srid, kind: .LineString(move coords) }
+        },
+        2u64 => {
+            let rings: Vec<Vec<Coord>> = draw_rings(mut t, dim, 3u64)
+            Geometry { dim, srid, kind: .Polygon(move rings) }
+        },
+        3u64 => {
+            let n: u64 = t.pick(5u64)
+            let pts: Vec<Option<Coord>> = Vec.with_capacity<Option<Coord>>(n)
+            for _ in 0u64..n {
+                if t.pick(4u64) == 0u64 {
+                    pts.push(.None)
+                } else {
+                    pts.push(.Some(draw_coord(mut t, dim)))
+                }
+            }
+            Geometry { dim, srid, kind: .MultiPoint(move pts) }
+        },
+        4u64 => {
+            let lines: Vec<Vec<Coord>> = draw_rings(mut t, dim, 3u64)
+            Geometry { dim, srid, kind: .MultiLineString(move lines) }
+        },
+        5u64 => {
+            let n: u64 = t.pick(3u64)
+            let polys: Vec<Vec<Vec<Coord>>> = Vec.with_capacity<Vec<Vec<Coord>>>(n)
+            for _ in 0u64..n {
+                let p: Vec<Vec<Coord>> = draw_rings(mut t, dim, 2u64)
+                polys.push(move p)
+            }
+            Geometry { dim, srid, kind: .MultiPolygon(move polys) }
+        },
+        _ => {
+            let n: u64 = t.pick(4u64)
+            let geoms: Vec<Geometry> = Vec.with_capacity<Geometry>(n)
+            for _ in 0u64..n {
+                let sub: Geometry = draw_geometry(mut t, depth - 1u64, false)
+                geoms.push(move sub)
+            }
+            Geometry { dim, srid, kind: .GeometryCollection(move geoms) }
+        },
+    }
+}
+
+priv fn strip_all_srids(g: Geometry) -> Geometry {
+    match g.kind {
+        .GeometryCollection(geoms) => {
+            let out: Vec<Geometry> = Vec.with_capacity<Geometry>(geoms.len())
+            for sub in geoms {
+                out.push(strip_all_srids(sub))
+            }
+            Geometry { dim: g.dim, srid: .None, kind: .GeometryCollection(move out) }
+        },
+        _ => Geometry { dim: g.dim, srid: .None, kind: g.kind.clone() },
+    }
+}
+
+test "property: Geometry -> WKT -> Geometry -> WKB(LE/BE) -> EWKB -> Geometry lossless roundtrip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..16u64 {
+        let g: Geometry = draw_geometry(mut t, 2u64, true)
+        let g_plain: Geometry = strip_all_srids(g)
+
+        // 1. WKT roundtrip & canonical idempotence
+        let wkt_s: str = to_wkt(g)
+        let (inf_t, inf_d) = infer_type(wkt_s)?
+        assert inf_t == g.geometry_type() && inf_d == g.dim
+        let from_wkt_g: Geometry = parse_wkt(wkt_s)?
+        assert geom_eq(from_wkt_g, g_plain)
+        assert to_wkt(from_wkt_g) == wkt_s
+
+        // 2. EWKT roundtrip (preserves top-level SRID)
+        let ewkt_s: str = to_ewkt(g)
+        let from_ewkt_g: Geometry = parse_ewkt(ewkt_s)?
+        assert geom_eq(from_ewkt_g, g)
+
+        // 3. ISO WKB (LE & BE) roundtrip + exact encoded_len + zero-alloc validate_wkb
+        let wkb_le: Vec<u8> = to_wkb(from_wkt_g, .Little)
+        assert wkb_le.len() == wkb_encoded_len(from_wkt_g)
+        validate_wkb(wkb_le.view_of())?
+        let dec_le: Geometry = from_wkb(wkb_le.view_of())?
+        assert geom_eq(dec_le, g_plain)
+
+        let wkb_be: Vec<u8> = to_wkb(dec_le, .Big)
+        assert wkb_be.len() == wkb_encoded_len(dec_le)
+        validate_wkb(wkb_be.view_of())?
+        let dec_be: Geometry = from_wkb(wkb_be.view_of())?
+        assert geom_eq(dec_be, g_plain)
+
+        // 4. PostGIS EWKB (LE & BE) + hex roundtrip (preserves SRID)
+        let ewkb_le: Vec<u8> = to_ewkb(g, .Little)
+        assert ewkb_le.len() == ewkb_encoded_len(g)
+        validate_wkb(ewkb_le.view_of())?
+        assert geom_eq(from_wkb(ewkb_le.view_of())?, g)
+
+        let ewkb_hex_be: str = to_ewkb_hex(g, .Big)
+        assert ewkb_hex_be.len() == ewkb_encoded_len(g) * 2u64
+        assert geom_eq(from_wkb_hex(ewkb_hex_be)?, g)
+
+        // 5. bbox / is_empty invariants
+        assert g.is_empty() == (g.coord_count() == 0u64)
+        assert g.bbox().is_some() == !g.is_empty()
+    }
+}
+
+test "property: GeoJSON roundtrip for non-empty XY/XYZ/XYZM geometries" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..12u64 {
+        let dim: Dimension = match t.pick(3u64) {
+            0u64 => .XY,
+            1u64 => .XYZ,
+            _ => .XYZM,
+        }
+        let kind: u64 = t.pick(4u64)
+        let g: Geometry = match kind {
+            0u64 => Geometry.point(draw_coord(mut t, dim)),
+            1u64 => {
+                let n: u64 = 1u64 + t.pick(5u64)
+                let cs: Vec<Coord> = Vec.with_capacity<Coord>(n)
+                for _ in 0u64..n { cs.push(draw_coord(mut t, dim)) }
+                Geometry.linestring(dim, move cs)
+            },
+            2u64 => {
+                let ring: Vec<Coord> = Vec.with_capacity<Coord>(4u64)
+                let c0: Coord = draw_coord(mut t, dim)
+                ring.push(c0)
+                ring.push(draw_coord(mut t, dim))
+                ring.push(draw_coord(mut t, dim))
+                ring.push(c0)
+                let rings: Vec<Vec<Coord>> = Vec.with_capacity<Vec<Coord>>(1u64)
+                rings.push(move ring)
+                Geometry.polygon(dim, move rings)
+            },
+            _ => {
+                let n: u64 = 1u64 + t.pick(4u64)
+                let pts: Vec<Option<Coord>> = Vec.with_capacity<Option<Coord>>(n)
+                for _ in 0u64..n { pts.push(.Some(draw_coord(mut t, dim))) }
+                Geometry.multipoint(dim, move pts)
+            },
+        }
+        let gj: str = to_geojson(g)?
+        let g2: Geometry = from_geojson(gj)?
+        assert geom_eq(g, g2)
+    }
+}
+
+test "property: fuzzing arbitrary bytes is trap-free and validate_wkb agrees with from_wkb" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0u64..24u64 {
+        let raw: Vec<u8> = draw_bytes(mut t, 64u64)
+        let slice: [u8] = raw.view_of()
+
+        let r_wkt: Result<Geometry, WktError> = try parse_wkt_bytes(slice)
+        let r_inf: Result<(GeometryType, Dimension), WktError> = try infer_type_bytes(slice)
+        let r_val: Result<(), WkbError> = try validate_wkb(slice)
+        let r_wkb: Result<Geometry, WkbError> = try from_wkb(slice)
+        let r_hex: Result<Geometry, WkbError> = try from_wkb_hex_bytes(slice)
+        let r_gj: Result<Geometry, GeoJsonError> = try from_geojson_bytes(slice)
+
+        assert r_wkt.is_ok() || r_wkt.is_err()
+        assert r_inf.is_ok() || r_inf.is_err()
+        assert r_hex.is_ok() || r_hex.is_err()
+        assert r_gj.is_ok() || r_gj.is_err()
+
+        // Differential oracle: validate_wkb and from_wkb must agree on validity AND error kind/offset!
+        assert r_val.is_ok() == r_wkb.is_ok()
+        match (r_val, r_wkb) {
+            (.Err(ve), .Err(de)) => {
+                assert ve.kind == de.kind
+                assert ve.byte_offset == de.byte_offset
+            },
+            _ => (),
+        }
+    }
+}

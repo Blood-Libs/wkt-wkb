@@ -1,0 +1,377 @@
+/// RFC 7946 GeoJSON geometry bridge (`to_geojson`, `to_geojson_into`, `from_geojson`, `from_geojson_bytes`)
+/// built directly on `std.json.Writer` and `std.json.Value`.
+namespace wkt_wkb
+
+/// Maximum `GeometryCollection` nesting depth allowed in GeoJSON decoding.
+pub const MAX_GEOJSON_DEPTH: u64 = 64u64
+
+// ---------------------------------------------------------------------------
+// GeoJSON Encoder (via std.json.Writer)
+// ---------------------------------------------------------------------------
+
+priv fn write_json_coord(mut w: std.json.Writer, c: Coord, dim: Dimension) fails { GeoJsonError } {
+    if !c.x.is_finite() || !c.y.is_finite() {
+        fail GeoJsonError { byte_offset: 0u64, kind: .NonFiniteCoord }
+    }
+    w.begin_array()
+    w.f64(c.x)
+    w.f64(c.y)
+    match dim {
+        .XY => (),
+        .XYM => (),
+        .XYZ => {
+            let zv: f64 = c.z ?? 0.0
+            if !zv.is_finite() {
+                fail GeoJsonError { byte_offset: 0u64, kind: .NonFiniteCoord }
+            }
+            w.f64(zv)
+        },
+        .XYZM => {
+            let zv: f64 = c.z ?? 0.0
+            let mv: f64 = c.m ?? 0.0
+            if !zv.is_finite() || !mv.is_finite() {
+                fail GeoJsonError { byte_offset: 0u64, kind: .NonFiniteCoord }
+            }
+            w.f64(zv)
+            w.f64(mv)
+        },
+    }
+    w.end_array()
+}
+
+priv fn write_json_ring(mut w: std.json.Writer, coords: Vec<Coord>, dim: Dimension) fails { GeoJsonError } {
+    w.begin_array()
+    for c in coords {
+        write_json_coord(mut w, c, dim)?
+    }
+    w.end_array()
+}
+
+priv fn write_json_polygon_rings(mut w: std.json.Writer, rings: Vec<Vec<Coord>>, dim: Dimension) fails { GeoJsonError } {
+    w.begin_array()
+    for ring in rings {
+        write_json_ring(mut w, ring, dim)?
+    }
+    w.end_array()
+}
+
+/// Write `geom` as an RFC 7946 GeoJSON Geometry object into `w`.
+/// Fails with `GeoJsonErrorKind.NonFiniteCoord` if any emitted ordinate is `NaN` or `±Infinity`.
+pub fn to_geojson_into(geom: Geometry, mut w: std.json.Writer) fails { GeoJsonError } {
+    let dim: Dimension = geom.dim
+    w.begin_object()
+    match geom.kind {
+        .Point(opt) => {
+            w.key("type")
+            w.str("Point")
+            w.key("coordinates")
+            match opt {
+                .None => {
+                    w.begin_array()
+                    w.end_array()
+                },
+                .Some(c) => write_json_coord(mut w, c, dim)?,
+            }
+        },
+        .LineString(coords) => {
+            w.key("type")
+            w.str("LineString")
+            w.key("coordinates")
+            write_json_ring(mut w, coords, dim)?
+        },
+        .Polygon(rings) => {
+            w.key("type")
+            w.str("Polygon")
+            w.key("coordinates")
+            write_json_polygon_rings(mut w, rings, dim)?
+        },
+        .MultiPoint(pts) => {
+            w.key("type")
+            w.str("MultiPoint")
+            w.key("coordinates")
+            w.begin_array()
+            for pt in pts {
+                match pt {
+                    .None => {
+                        w.begin_array()
+                        w.end_array()
+                    },
+                    .Some(c) => write_json_coord(mut w, c, dim)?,
+                }
+            }
+            w.end_array()
+        },
+        .MultiLineString(lines) => {
+            w.key("type")
+            w.str("MultiLineString")
+            w.key("coordinates")
+            write_json_polygon_rings(mut w, lines, dim)?
+        },
+        .MultiPolygon(polys) => {
+            w.key("type")
+            w.str("MultiPolygon")
+            w.key("coordinates")
+            w.begin_array()
+            for poly in polys {
+                write_json_polygon_rings(mut w, poly, dim)?
+            }
+            w.end_array()
+        },
+        .GeometryCollection(geoms) => {
+            w.key("type")
+            w.str("GeometryCollection")
+            w.key("geometries")
+            w.begin_array()
+            for sub in geoms {
+                to_geojson_into(sub, mut w)?
+            }
+            w.end_array()
+        },
+    }
+    w.end_object()
+}
+
+/// Encode `geom` as compact RFC 7946 GeoJSON text.
+pub fn to_geojson(geom: Geometry) -> str fails { GeoJsonError } {
+    let est: u64 = 48u64 + geom.coord_count() * (geom.dim.coord_len() * 10u64 + 4u64)
+    let w: std.json.Writer = std.json.Writer.with_capacity(est)
+    to_geojson_into(geom, mut w)?
+    w.finish()
+}
+
+// ---------------------------------------------------------------------------
+// GeoJSON Decoder (via std.json.Value)
+// ---------------------------------------------------------------------------
+
+priv fn read_json_f64(v: std.json.Value) -> f64 fails { GeoJsonError } {
+    if !v.is_number() {
+        fail GeoJsonError { byte_offset: 0u64, kind: .InvalidPosition }
+    }
+    let .Some(num) = v.as_f64() else {
+        fail GeoJsonError { byte_offset: 0u64, kind: .NonFiniteCoord }
+    }
+    if !num.is_finite() {
+        fail GeoJsonError { byte_offset: 0u64, kind: .NonFiniteCoord }
+    }
+    num
+}
+
+priv fn merge_dim(mut cur: Option<Dimension>, next_d: Dimension) fails { GeoJsonError } {
+    match cur {
+        .None => cur = .Some(next_d),
+        .Some(d) => {
+            if d != next_d {
+                fail GeoJsonError { byte_offset: 0u64, kind: .DimensionMismatch }
+            }
+        },
+    }
+}
+
+priv fn parse_json_position(arr: std.json.Value) -> (Coord, Dimension) fails { GeoJsonError } {
+    if !arr.is_array() {
+        fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+    }
+    let n: u64 = arr.len()
+    if n < 2u64 || n > 4u64 {
+        fail GeoJsonError { byte_offset: 0u64, kind: .InvalidPosition }
+    }
+    let .Some(v0) = arr.at_view(0u64) else {
+        fail GeoJsonError { byte_offset: 0u64, kind: .InvalidPosition }
+    }
+    let .Some(v1) = arr.at_view(1u64) else {
+        fail GeoJsonError { byte_offset: 0u64, kind: .InvalidPosition }
+    }
+    let x: f64 = read_json_f64(v0)?
+    let y: f64 = read_json_f64(v1)?
+    if n == 2u64 {
+        return (Coord.xy(x, y), .XY)
+    }
+    let .Some(v2) = arr.at_view(2u64) else {
+        fail GeoJsonError { byte_offset: 0u64, kind: .InvalidPosition }
+    }
+    let z: f64 = read_json_f64(v2)?
+    if n == 3u64 {
+        return (Coord.xyz(x, y, z), .XYZ)
+    }
+    let .Some(v3) = arr.at_view(3u64) else {
+        fail GeoJsonError { byte_offset: 0u64, kind: .InvalidPosition }
+    }
+    let m: f64 = read_json_f64(v3)?
+    (Coord.xyzm(x, y, z, m), .XYZM)
+}
+
+priv fn parse_json_ring(arr: std.json.Value, mut dim: Option<Dimension>) -> Vec<Coord> fails { GeoJsonError } {
+    if !arr.is_array() {
+        fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+    }
+    let n: u64 = arr.len()
+    let out: Vec<Coord> = Vec.with_capacity<Coord>(n)
+    for i in 0u64..n {
+        let .Some(elem) = arr.at_view(i) else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+        }
+        let (c, d) = parse_json_position(elem)?
+        merge_dim(mut dim, d)?
+        out.push(c)
+    }
+    out
+}
+
+priv fn parse_json_rings(arr: std.json.Value, mut dim: Option<Dimension>) -> Vec<Vec<Coord>> fails { GeoJsonError } {
+    if !arr.is_array() {
+        fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+    }
+    let n: u64 = arr.len()
+    let rings: Vec<Vec<Coord>> = Vec.with_capacity<Vec<Coord>>(n)
+    for i in 0u64..n {
+        let .Some(elem) = arr.at_view(i) else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+        }
+        let ring: Vec<Coord> = parse_json_ring(elem, mut dim)?
+        rings.push(move ring)
+    }
+    rings
+}
+
+priv fn decode_geojson_value(v: std.json.Value, depth: u64) -> Geometry fails { GeoJsonError } {
+    if !v.is_object() {
+        fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedObject }
+    }
+    let .Some(type_val) = v.get_view("type") else {
+        fail GeoJsonError { byte_offset: 0u64, kind: .MissingType }
+    }
+    let .Some(type_str) = type_val.as_str_view() else {
+        fail GeoJsonError { byte_offset: 0u64, kind: .MissingType }
+    }
+
+    if type_str == "Point" {
+        let .Some(coords_val) = v.get_view("coordinates") else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MissingCoordinates }
+        }
+        if !coords_val.is_array() {
+            fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+        }
+        if coords_val.len() == 0u64 {
+            return Geometry.point_empty(.XY)
+        }
+        let (c, d) = parse_json_position(coords_val)?
+        return Geometry { dim: d, srid: .None, kind: .Point(.Some(c)) }
+    }
+
+    if type_str == "LineString" {
+        let .Some(coords_val) = v.get_view("coordinates") else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MissingCoordinates }
+        }
+        let dim: Option<Dimension> = .None
+        let coords: Vec<Coord> = parse_json_ring(coords_val, mut dim)?
+        return Geometry { dim: dim ?? .XY, srid: .None, kind: .LineString(move coords) }
+    }
+
+    if type_str == "Polygon" {
+        let .Some(coords_val) = v.get_view("coordinates") else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MissingCoordinates }
+        }
+        let dim: Option<Dimension> = .None
+        let rings: Vec<Vec<Coord>> = parse_json_rings(coords_val, mut dim)?
+        return Geometry { dim: dim ?? .XY, srid: .None, kind: .Polygon(move rings) }
+    }
+
+    if type_str == "MultiPoint" {
+        let .Some(coords_val) = v.get_view("coordinates") else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MissingCoordinates }
+        }
+        if !coords_val.is_array() {
+            fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+        }
+        let n: u64 = coords_val.len()
+        let dim: Option<Dimension> = .None
+        let pts: Vec<Option<Coord>> = Vec.with_capacity<Option<Coord>>(n)
+        for i in 0u64..n {
+            let .Some(elem) = coords_val.at_view(i) else {
+                fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+            }
+            if !elem.is_array() {
+                fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+            }
+            if elem.len() == 0u64 {
+                pts.push(.None)
+            } else {
+                let (c, d) = parse_json_position(elem)?
+                merge_dim(mut dim, d)?
+                pts.push(.Some(c))
+            }
+        }
+        return Geometry { dim: dim ?? .XY, srid: .None, kind: .MultiPoint(move pts) }
+    }
+
+    if type_str == "MultiLineString" {
+        let .Some(coords_val) = v.get_view("coordinates") else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MissingCoordinates }
+        }
+        let dim: Option<Dimension> = .None
+        let lines: Vec<Vec<Coord>> = parse_json_rings(coords_val, mut dim)?
+        return Geometry { dim: dim ?? .XY, srid: .None, kind: .MultiLineString(move lines) }
+    }
+
+    if type_str == "MultiPolygon" {
+        let .Some(coords_val) = v.get_view("coordinates") else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MissingCoordinates }
+        }
+        if !coords_val.is_array() {
+            fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+        }
+        let n: u64 = coords_val.len()
+        let dim: Option<Dimension> = .None
+        let polys: Vec<Vec<Vec<Coord>>> = Vec.with_capacity<Vec<Vec<Coord>>>(n)
+        for i in 0u64..n {
+            let .Some(elem) = coords_val.at_view(i) else {
+                fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+            }
+            let rings: Vec<Vec<Coord>> = parse_json_rings(elem, mut dim)?
+            polys.push(move rings)
+        }
+        return Geometry { dim: dim ?? .XY, srid: .None, kind: .MultiPolygon(move polys) }
+    }
+
+    if type_str == "GeometryCollection" {
+        if depth >= MAX_GEOJSON_DEPTH {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MaxDepthExceeded }
+        }
+        let .Some(geoms_val) = v.get_view("geometries") else {
+            fail GeoJsonError { byte_offset: 0u64, kind: .MissingCoordinates }
+        }
+        if !geoms_val.is_array() {
+            fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+        }
+        let n: u64 = geoms_val.len()
+        let geoms: Vec<Geometry> = Vec.with_capacity<Geometry>(n)
+        let first_dim: Dimension = .XY
+        for i in 0u64..n {
+            let .Some(elem) = geoms_val.at_view(i) else {
+                fail GeoJsonError { byte_offset: 0u64, kind: .ExpectedArray }
+            }
+            let sub: Geometry = decode_geojson_value(elem, depth + 1u64)?
+            if i == 0u64 {
+                first_dim = sub.dim
+            }
+            geoms.push(move sub)
+        }
+        return Geometry { dim: first_dim, srid: .None, kind: .GeometryCollection(move geoms) }
+    }
+
+    fail GeoJsonError { byte_offset: 0u64, kind: .UnsupportedType }
+}
+
+/// Decode RFC 7946 GeoJSON geometry bytes into a `Geometry`.
+pub fn from_geojson_bytes(bytes: [u8]) -> Geometry fails { GeoJsonError } {
+    let root: std.json.Value = std.json.decode_value_bytes(bytes, std.json.MAX_VALUE_DEPTH) catch {
+        std.json.Bad { at, .. } => fail GeoJsonError { byte_offset: at, kind: .InvalidJson },
+    }
+    decode_geojson_value(root, 0u64)?
+}
+
+/// Decode an RFC 7946 GeoJSON geometry string into a `Geometry`.
+@inline
+pub fn from_geojson(text: str) -> Geometry fails { GeoJsonError } {
+    from_geojson_bytes(text)?
+}

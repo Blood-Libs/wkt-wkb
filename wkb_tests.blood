@@ -1,0 +1,407 @@
+/// Comprehensive ISO/IEC 13249-3 WKB and PostGIS EWKB unit tests:
+/// NDR/XDR endianness, ISO +1000/+2000/+3000 codes, PostGIS Z/M/SRID flags, known PostGIS
+/// hex vectors, `POINT EMPTY` NaN roundtrip, anti-DoS count bombs, depth/coord limits,
+/// and verified `@budget(max_heap_allocs: 0)` proof for `validate_wkb`.
+namespace wkt_wkb
+
+// ---------------------------------------------------------------------------
+// Zero-allocation @budget(max_heap_allocs: 0) proof for `validate_wkb`
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_validate_batch(
+    pt_le: [u8],
+    pt_be: [u8],
+    ewkb_srid: [u8],
+    poly_z: [u8],
+    mp_empty: [u8],
+    gc_nested: [u8],
+    bad_bomb: [u8],
+) -> bool fails { WkbError } {
+    validate_wkb(pt_le)?
+    validate_wkb(pt_be)?
+    validate_wkb(ewkb_srid)?
+    validate_wkb(poly_z)?
+    validate_wkb(mp_empty)?
+    validate_wkb(gc_nested)?
+    let rejected: bool = match try validate_wkb(bad_bomb) {
+        .Err(e) => e.kind == .UnexpectedEof,
+        .Ok(_) => false,
+    }
+    rejected
+}
+
+test "wkb: validate_wkb is strictly zero-allocation (@budget(max_heap_allocs: 0))" {
+    let pt: Geometry = parse_wkt("POINT(1 2)")?
+    let pt_le: Vec<u8> = to_wkb(pt, .Little)
+    let pt_be: Vec<u8> = to_wkb(pt, .Big)
+    let ewkb_srid: Vec<u8> = to_ewkb(parse_ewkt("SRID=4326;POINT ZM(1 2 3 4)")?, .Little)
+    let poly_z: Vec<u8> = to_wkb(parse_wkt("POLYGON Z((0 0 1, 10 0 2, 10 10 3, 0 0 1),(2 2 1, 4 2 1, 4 4 1, 2 2 1))")?, .Big)
+    let mp_empty: Vec<u8> = to_ewkb(parse_wkt("MULTIPOINT((1 2), EMPTY, (3 4))")?, .Little)
+    let gc_nested: Vec<u8> = to_ewkb(
+        parse_ewkt("SRID=4326;GEOMETRYCOLLECTION(POINT(1 2),LINESTRING(0 0,1 1),GEOMETRYCOLLECTION(POLYGON((0 0,1 0,1 1,0 0))))")?,
+        .Big,
+    )
+    // 9-byte count bomb claiming 0xFFFF_FFFF points in a LineString
+    let bad_bomb: Vec<u8> = [1u8, 2u8, 0u8, 0u8, 0u8, 0xFFu8, 0xFFu8, 0xFFu8, 0xFFu8]
+
+    assert zero_alloc_validate_batch(
+        pt_le.view_of(),
+        pt_be.view_of(),
+        ewkb_srid.view_of(),
+        poly_z.view_of(),
+        mp_empty.view_of(),
+        gc_nested.view_of(),
+        bad_bomb.view_of(),
+    )?
+}
+
+// ---------------------------------------------------------------------------
+// Reference OGC ISO WKB & PostGIS EWKB wire vectors (byte-for-byte verified)
+// ---------------------------------------------------------------------------
+
+test "wkb: canonical OGC ISO WKB and PostGIS EWKB hex vectors (NDR & XDR)" {
+    let pt: Geometry = Geometry.point(Coord.xy(1.0, 2.0))
+    // NDR (LE) POINT(1 2)
+    let hex_le: str = to_wkb_hex(pt, .Little)
+    assert hex_le == "0101000000000000000000F03F0000000000000040"
+    assert geom_eq(from_wkb_hex(hex_le)?, pt)
+    // Lowercase hex accepted too
+    assert geom_eq(from_wkb_hex("0101000000000000000000f03f0000000000000040")?, pt)
+
+    // XDR (BE) POINT(1 2)
+    let hex_be: str = to_wkb_hex(pt, .Big)
+    assert hex_be == "00000000013FF00000000000004000000000000000"
+    assert geom_eq(from_wkb_hex(hex_be)?, pt)
+
+    // PostGIS EWKB NDR: SRID=4326;POINT(1 2) -> type 0x20000001, SRID 0x000010E6
+    let pt_srid: Geometry = pt.with_srid(4326u32)
+    let ewkb_hex: str = to_ewkb_hex(pt_srid, .Little)
+    assert ewkb_hex == "0101000020E6100000000000000000F03F0000000000000040"
+    let decoded_ewkb: Geometry = from_wkb_hex(ewkb_hex)?
+    assert decoded_ewkb.srid == .Some(4326u32)
+    assert geom_eq(decoded_ewkb, pt_srid)
+
+    // PostGIS EWKB NDR: SRID=4326;POINT Z(1 2 3) -> type 0xA0000001
+    let pz_srid: Geometry = Geometry.point(Coord.xyz(1.0, 2.0, 3.0)).with_srid(4326u32)
+    let ewkb_z_hex: str = to_ewkb_hex(pz_srid, .Little)
+    assert ewkb_z_hex == "01010000A0E6100000000000000000F03F00000000000000400000000000000840"
+    assert geom_eq(from_wkb_hex(ewkb_z_hex)?, pz_srid)
+
+    // ISO WKB NDR: POINT Z(1 2 3) -> type 1001 = 0x000003E9 -> LE E9030000
+    let iso_z_hex: str = to_wkb_hex(Geometry.point(Coord.xyz(1.0, 2.0, 3.0)), .Little)
+    assert iso_z_hex == "01E9030000000000000000F03F00000000000000400000000000000840"
+    assert geom_eq(from_wkb_hex(iso_z_hex)?, Geometry.point(Coord.xyz(1.0, 2.0, 3.0)))
+
+    // ISO WKB NDR: POINT M(1 2 4) -> type 2001 = 0x000007D1 -> LE D1070000
+    let pm: Geometry = Geometry.point(Coord.xym(1.0, 2.0, 4.0))
+    let iso_m_hex: str = to_wkb_hex(pm, .Little)
+    assert iso_m_hex.starts_with("01D1070000")
+    assert geom_eq(from_wkb_hex(iso_m_hex)?, pm)
+    let ewkb_m_hex: str = to_ewkb_hex(pm, .Little)
+    assert ewkb_m_hex.starts_with("0101000040")
+    assert geom_eq(from_wkb_hex(ewkb_m_hex)?, pm)
+
+    // ISO WKB NDR: POINT ZM(1 2 3 4) -> type 3001 = 0x00000BB9 -> LE B90B0000
+    let pzm: Geometry = Geometry.point(Coord.xyzm(1.0, 2.0, 3.0, 4.0))
+    let iso_zm_hex: str = to_wkb_hex(pzm, .Little)
+    assert iso_zm_hex.starts_with("01B90B0000")
+    assert geom_eq(from_wkb_hex(iso_zm_hex)?, pzm)
+    let ewkb_zm_hex: str = to_ewkb_hex(pzm, .Little)
+    assert ewkb_zm_hex.starts_with("01010000C0")
+    assert geom_eq(from_wkb_hex(ewkb_zm_hex)?, pzm)
+}
+
+// ---------------------------------------------------------------------------
+// All 7 geometry types x 4 dimensions x LE/BE x ISO/EWKB roundtrips
+// ---------------------------------------------------------------------------
+
+test "wkb: roundtrip all 7 OGC types across XY, Z, M, ZM, empties, LE, BE, ISO, and EWKB" {
+    let cases: [str; 17] = [
+        "POINT(-46.6333 -23.5505)",
+        "POINT EMPTY",
+        "POINT Z EMPTY",
+        "POINT M EMPTY",
+        "POINT ZM EMPTY",
+        "POINT(NaN 2)",
+        "LINESTRING(0 0, 1 2, -3.5 4.25)",
+        "LINESTRING Z(0 0 10, 1 2 20)",
+        "LINESTRING M EMPTY",
+        "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0), (2 2, 4 2, 4 4, 2 4, 2 2))",
+        "POLYGON ZM EMPTY",
+        "MULTIPOINT((1 2), EMPTY, (3 4))",
+        "MULTIPOINT Z((1 2 3), EMPTY)",
+        "MULTILINESTRING((0 0, 1 1), EMPTY, (2 2, 3 3))",
+        "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)), EMPTY)",
+        "GEOMETRYCOLLECTION(POINT(1 2),POINT EMPTY,LINESTRING(0 0,1 1),POLYGON((0 0,2 0,2 2,0 0)),MULTIPOINT((5 6),EMPTY),GEOMETRYCOLLECTION EMPTY)",
+        "SRID=4326;GEOMETRYCOLLECTION Z(POINT Z(1 2 3),LINESTRING Z(4 5 6,7 8 9))",
+    ]
+
+    for wkt_s in cases {
+        let g: Geometry = parse_ewkt(wkt_s)?
+        let g_no_srid: Geometry = Geometry { dim: g.dim, srid: .None, kind: g.kind.clone() }
+
+        for endian in [Endian.Little, Endian.Big] {
+            // ISO WKB (no SRID on root; nested GC members also have no SRID in ISO WKB)
+            let wkb: Vec<u8> = to_wkb(g_no_srid, endian)
+            assert wkb.len() == wkb_encoded_len(g_no_srid)
+            validate_wkb(wkb.view_of())?
+            let dec_iso: Geometry = from_wkb(wkb.view_of())?
+            assert geom_eq(dec_iso, g_no_srid)
+
+            // PostGIS EWKB (preserves SRID)
+            let ewkb: Vec<u8> = to_ewkb(g, endian)
+            assert ewkb.len() == ewkb_encoded_len(g)
+            validate_wkb(ewkb.view_of())?
+            let dec_ewkb: Geometry = from_wkb(ewkb.view_of())?
+            assert geom_eq(dec_ewkb, g)
+        }
+    }
+}
+
+test "wkb: mixed endianness inside GeometryCollection and prefix streaming" {
+    // Build a LE GeometryCollection containing one BE Point and one LE LineString
+    let buf: Vec<u8> = Vec.with_capacity<u8>(128u64)
+    buf.push_byte(1u8) // LE
+    buf.push_u32_le(7u32) // GeometryCollection
+    buf.push_u32_le(2u32) // 2 members
+    let p_be: Geometry = Geometry.point(Coord.xy(10.0, 20.0))
+    let ls_le: Geometry = parse_wkt("LINESTRING(1 2, 3 4)")?
+    to_wkb_into(p_be, .Big, mut buf)
+    to_wkb_into(ls_le, .Little, mut buf)
+
+    validate_wkb(buf.view_of())?
+    let dec: Geometry = from_wkb(buf.view_of())?
+    assert to_wkt(dec) == "GEOMETRYCOLLECTION(POINT(10 20),LINESTRING(1 2,3 4))"
+
+    // Back-to-back streaming with from_wkb_prefix
+    let stream: Vec<u8> = Vec.new<u8>()
+    to_wkb_into(p_be, .Little, mut stream)
+    to_ewkb_into(ls_le.with_srid(4326u32), .Big, mut stream)
+    let (g1, n1) = from_wkb_prefix(stream.view_of(), WkbLimits.default())?
+    assert geom_eq(g1, p_be)
+    let (g2, n2) = from_wkb_prefix(stream.view_of()[n1..stream.len()], WkbLimits.default())?
+    assert g2.srid == .Some(4326u32)
+    assert n1 + n2 == stream.len()
+}
+
+// ---------------------------------------------------------------------------
+// Truncation, malformed headers, child mismatches, and anti-DoS tests
+// ---------------------------------------------------------------------------
+
+test "wkb: every truncated prefix fails cleanly with UnexpectedEof" {
+    let g: Geometry = parse_ewkt("SRID=4326;GEOMETRYCOLLECTION(POINT(1 2),POLYGON((0 0,1 0,1 1,0 0)))")?
+    let full: Vec<u8> = to_ewkb(g, .Little)
+    let n: u64 = full.len()
+    for cut in 0u64..n {
+        let prefix: [u8] = full.view_of()[0u64..cut]
+        let vr: Result<(), WkbError> = try validate_wkb(prefix)
+        let dr: Result<Geometry, WkbError> = try from_wkb(prefix)
+        match (vr, dr) {
+            (.Err(ve), .Err(de)) => {
+                assert ve.kind == .UnexpectedEof
+                assert de.kind == .UnexpectedEof
+                assert ve.byte_offset == de.byte_offset
+            },
+            _ => assert false,
+        }
+    }
+
+    // Trailing byte rejected identically by both validate_wkb and from_wkb
+    let with_extra: Vec<u8> = full.clone()
+    with_extra.push_byte(0u8)
+    match try validate_wkb(with_extra.view_of()) {
+        .Err(e) => assert e.kind == .TrailingBytes && e.byte_offset == n,
+        .Ok(_) => assert false,
+    }
+    match try from_wkb(with_extra.view_of()) {
+        .Err(e) => assert e.kind == .TrailingBytes && e.byte_offset == n,
+        .Ok(_) => assert false,
+    }
+}
+
+test "wkb: invalid byte order, invalid type codes, child type/dim mismatch, and bad hex" {
+    // Invalid byte order
+    let bad_bo: Vec<u8> = [2u8, 1u8, 0u8, 0u8, 0u8]
+    match try from_wkb(bad_bo.view_of()) {
+        .Err(e) => assert e.kind == .InvalidByteOrder && e.byte_offset == 0u64,
+        .Ok(_) => assert false,
+    }
+
+    // Invalid geometry types
+    let bad_types: [u32; 6] = [0u32, 8u32, 999u32, 1000u32, 1008u32, 4001u32]
+    for code in bad_types {
+        let b: Vec<u8> = Vec.with_capacity<u8>(9u64)
+        b.push_byte(1u8)
+        b.push_u32_le(code)
+        b.push_u32_le(0u32)
+        match try from_wkb(b.view_of()) {
+            .Err(e) => assert e.kind == .InvalidGeometryType && e.byte_offset == 1u64,
+            .Ok(_) => assert false,
+        }
+        match try validate_wkb(b.view_of()) {
+            .Err(e) => assert e.kind == .InvalidGeometryType && e.byte_offset == 1u64,
+            .Ok(_) => assert false,
+        }
+    }
+
+    // Wrong child type: MultiPoint containing a LineString
+    let bad_child: Vec<u8> = Vec.new<u8>()
+    bad_child.push_byte(1u8)
+    bad_child.push_u32_le(4u32) // MultiPoint
+    bad_child.push_u32_le(1u32) // 1 child
+    to_wkb_into(parse_wkt("LINESTRING(0 0, 1 1)")?, .Little, mut bad_child)
+    match try validate_wkb(bad_child.view_of()) {
+        .Err(e) => assert e.kind == .UnexpectedChildType && e.byte_offset == 9u64,
+        .Ok(_) => assert false,
+    }
+    match try from_wkb(bad_child.view_of()) {
+        .Err(e) => assert e.kind == .UnexpectedChildType && e.byte_offset == 9u64,
+        .Ok(_) => assert false,
+    }
+
+    // Dimension mismatch: MultiPoint XY containing Point Z
+    let bad_dim: Vec<u8> = Vec.new<u8>()
+    bad_dim.push_byte(1u8)
+    bad_dim.push_u32_le(4u32) // MultiPoint XY
+    bad_dim.push_u32_le(1u32)
+    to_wkb_into(Geometry.point(Coord.xyz(1.0, 2.0, 3.0)), .Little, mut bad_dim)
+    match try validate_wkb(bad_dim.view_of()) {
+        .Err(e) => assert e.kind == .DimensionMismatch && e.byte_offset == 9u64,
+        .Ok(_) => assert false,
+    }
+    match try from_wkb(bad_dim.view_of()) {
+        .Err(e) => assert e.kind == .DimensionMismatch && e.byte_offset == 9u64,
+        .Ok(_) => assert false,
+    }
+
+    // Invalid hex
+    match try from_wkb_hex("010") {
+        .Err(e) => assert e.kind == .InvalidHex && e.byte_offset == 2u64,
+        .Ok(_) => assert false,
+    }
+    match try from_wkb_hex("01ZZ") {
+        .Err(e) => assert e.kind == .InvalidHex && e.byte_offset == 2u64,
+        .Ok(_) => assert false,
+    }
+}
+
+test "wkb: anti-DoS count bombs, max_coords, and max_depth boundary" {
+    // Huge counts in tiny buffers must fail immediately with UnexpectedEof (no huge allocs)
+    for type_code in [2u32, 3u32, 4u32, 5u32, 6u32, 7u32] {
+        let bomb: Vec<u8> = Vec.with_capacity<u8>(9u64)
+        bomb.push_byte(1u8)
+        bomb.push_u32_le(type_code)
+        bomb.push_u32_le(0xFFFF_FFFFu32)
+        match try validate_wkb(bomb.view_of()) {
+            .Err(e) => assert e.kind == .UnexpectedEof,
+            .Ok(_) => assert false,
+        }
+        match try from_wkb(bomb.view_of()) {
+            .Err(e) => assert e.kind == .UnexpectedEof,
+            .Ok(_) => assert false,
+        }
+    }
+
+    // max_coords enforcement
+    let ls5: Vec<u8> = to_wkb(parse_wkt("LINESTRING(0 0, 1 1, 2 2, 3 3, 4 4)")?, .Little)
+    let ls6: Vec<u8> = to_wkb(parse_wkt("LINESTRING(0 0, 1 1, 2 2, 3 3, 4 4, 5 5)")?, .Little)
+    let lim: WkbLimits = WkbLimits { max_depth: 64u64, max_coords: 5u64 }
+    validate_wkb_with_limits(ls5.view_of(), lim)?
+    let _ = from_wkb_with_limits(ls5.view_of(), lim)?
+    match try validate_wkb_with_limits(ls6.view_of(), lim) {
+        .Err(e) => assert e.kind == .MaxCoordsExceeded,
+        .Ok(_) => assert false,
+    }
+    match try from_wkb_with_limits(ls6.view_of(), lim) {
+        .Err(e) => assert e.kind == .MaxCoordsExceeded,
+        .Ok(_) => assert false,
+    }
+
+    // max_depth exact boundary: 64 nested GCs succeed, 65 fails MaxDepthExceeded
+    let ok_buf: Vec<u8> = Vec.with_capacity<u8>(1024u64)
+    for _ in 0u64..DEFAULT_MAX_WKB_DEPTH {
+        ok_buf.push_byte(1u8)
+        ok_buf.push_u32_le(7u32)
+        ok_buf.push_u32_le(1u32)
+    }
+    to_wkb_into(Geometry.point(Coord.xy(1.0, 2.0)), .Little, mut ok_buf)
+    validate_wkb(ok_buf.view_of())?
+    assert from_wkb(ok_buf.view_of())?.coord_count() == 1u64
+
+    let bad_buf: Vec<u8> = Vec.with_capacity<u8>(1024u64)
+    for _ in 0u64..(DEFAULT_MAX_WKB_DEPTH + 1u64) {
+        bad_buf.push_byte(1u8)
+        bad_buf.push_u32_le(7u32)
+        bad_buf.push_u32_le(1u32)
+    }
+    to_wkb_into(Geometry.point(Coord.xy(1.0, 2.0)), .Little, mut bad_buf)
+    match try validate_wkb(bad_buf.view_of()) {
+        .Err(e) => assert e.kind == .MaxDepthExceeded,
+        .Ok(_) => assert false,
+    }
+    match try from_wkb(bad_buf.view_of()) {
+        .Err(e) => {
+            assert e.kind == .MaxDepthExceeded
+            assert e.format().contains("MaxDepthExceeded")
+        },
+        .Ok(_) => assert false,
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_validate_large(bytes: [u8]) -> bool fails { WkbError } {
+    validate_wkb(bytes)?
+    true
+}
+
+test "wkb: hybrid ISO+EWKB flags, nested SRIDs, partial-NaN Point Z, and 512-vertex polygon" {
+    // Hybrid EWKB SRID flag + ISO Z offset (0x2000_0000 | 1001)
+    let hybrid: Vec<u8> = Vec.with_capacity<u8>(33u64)
+    hybrid.push_byte(1u8)
+    hybrid.push_u32_le(EWKB_SRID_FLAG | 1001u32)
+    hybrid.push_u32_le(4326u32)
+    hybrid.push_u64_le(1.0f64.to_bits())
+    hybrid.push_u64_le(2.0f64.to_bits())
+    hybrid.push_u64_le(3.0f64.to_bits())
+    validate_wkb(hybrid.view_of())?
+    let dec_h: Geometry = from_wkb(hybrid.view_of())?
+    assert dec_h.srid == .Some(4326u32) && dec_h.dim == .XYZ
+    assert geom_eq(dec_h, Geometry.point(Coord.xyz(1.0, 2.0, 3.0)).with_srid(4326u32))
+
+    // POINT Z EMPTY with SRID roundtrips as None, while partial-NaN POINT Z(NaN NaN 5) stays Some
+    let pze_srid: Geometry = Geometry.point_empty(.XYZ).with_srid(4326u32)
+    let pze_bytes: Vec<u8> = to_ewkb(pze_srid, .Big)
+    assert pze_bytes.len() == ewkb_encoded_len(pze_srid)
+    assert geom_eq(from_wkb(pze_bytes.view_of())?, pze_srid)
+
+    let partial_nan: Geometry = Geometry.point(Coord.xyz(std.f64.NAN, std.f64.NAN, 5.0))
+    let pnan_bytes: Vec<u8> = to_wkb(partial_nan, .Little)
+    assert geom_eq(from_wkb(pnan_bytes.view_of())?, partial_nan)
+
+    // Nested SRIDs inside GeometryCollection
+    let gc_items: Vec<Geometry> = Vec.with_capacity<Geometry>(2u64)
+    gc_items.push(Geometry.point(Coord.xy(1.0, 2.0)).with_srid(3857u32))
+    gc_items.push(Geometry.point(Coord.xy(3.0, 4.0)))
+    let gc_srid: Geometry = Geometry.collection(.XY, move gc_items).with_srid(4326u32)
+    let gc_bytes: Vec<u8> = to_ewkb(gc_srid, .Little)
+    assert gc_bytes.len() == ewkb_encoded_len(gc_srid)
+    assert geom_eq(from_wkb(gc_bytes.view_of())?, gc_srid)
+
+    // Large 512-vertex polygon ring roundtrips across WKT, WKB(LE/BE), GeoJSON, and 0-alloc validate_wkb
+    let ring: Vec<Coord> = Vec.with_capacity<Coord>(513u64)
+    for i in 0u64..512u64 {
+        ring.push(Coord.xy(i.to_f64(), (i % 7u64).to_f64()))
+    }
+    ring.push(Coord.xy(0.0, 0.0))
+    let rings: Vec<Vec<Coord>> = Vec.with_capacity<Vec<Coord>>(1u64)
+    rings.push(move ring)
+    let big_poly: Geometry = Geometry.polygon(.XY, move rings)
+    let big_wkb: Vec<u8> = to_wkb(big_poly, .Little)
+    assert big_wkb.len() == wkb_encoded_len(big_poly)
+    assert zero_alloc_validate_large(big_wkb.view_of())?
+    let big_dec: Geometry = from_wkb(big_wkb.view_of())?
+    assert geom_eq(big_dec, big_poly)
+    assert geom_eq(parse_wkt(to_wkt(big_poly))?, big_poly)
+    assert geom_eq(from_geojson(to_geojson(big_poly)?)?, big_poly)
+}

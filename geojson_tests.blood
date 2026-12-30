@@ -1,0 +1,141 @@
+/// Comprehensive RFC 7946 GeoJSON bridge unit tests covering all 7 OGC geometry types,
+/// 2D/3D/4D positions, empty geometries, full WKT <-> GeoJSON <-> WKB roundtrips,
+/// non-finite coordinate rejection, malformed inputs, and depth limits.
+namespace wkt_wkb
+
+test "geojson: roundtrip all 7 geometry types, 2D/3D/4D, and empties" {
+    let cases: [str; 13] = [
+        "POINT(-46.6333 -23.5505)",
+        "POINT Z(1 2 3.5)",
+        "POINT ZM(1 2 3 4)",
+        "POINT EMPTY",
+        "LINESTRING(0 0, 1 2, 3 4)",
+        "LINESTRING EMPTY",
+        "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0),(2 2, 4 2, 4 4, 2 4, 2 2))",
+        "POLYGON EMPTY",
+        "MULTIPOINT((1 2),EMPTY,(3 4))",
+        "MULTILINESTRING((0 0, 1 1),(2 2, 3 3))",
+        "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)),((2 2, 3 2, 3 3, 2 2)))",
+        "GEOMETRYCOLLECTION(POINT(1 2),LINESTRING(0 0,1 1),GEOMETRYCOLLECTION(POINT(9 9)))",
+        "GEOMETRYCOLLECTION EMPTY",
+    ]
+
+    for wkt_s in cases {
+        let g: Geometry = parse_wkt(wkt_s)?
+        let gj: str = to_geojson(g)?
+        let g2: Geometry = from_geojson(gj)?
+        assert geom_eq(g, g2)
+        // Cross-codec check: WKT -> GeoJSON -> WKB -> WKT
+        let wkb: Vec<u8> = to_wkb(g2, .Little)
+        let g3: Geometry = from_wkb(wkb.view_of())?
+        assert to_wkt(g3) == to_wkt(g)
+    }
+}
+
+test "geojson: exact RFC 7946 wire text for Point, Polygon, and GeometryCollection" {
+    let pt: Geometry = Geometry.point(Coord.xy(100.5, 0.25))
+    assert to_geojson(pt)? == "{\"type\":\"Point\",\"coordinates\":[100.5,0.25]}"
+
+    let pt_empty: Geometry = Geometry.point_empty(.XY)
+    assert to_geojson(pt_empty)? == "{\"type\":\"Point\",\"coordinates\":[]}"
+
+    // XYM drops M per RFC 7946 (3rd position element is strictly altitude/Z)
+    let pt_m: Geometry = Geometry.point(Coord.xym(1.0, 2.0, 99.0))
+    assert to_geojson(pt_m)? == "{\"type\":\"Point\",\"coordinates\":[1.0,2.0]}"
+
+    let gc: Geometry = parse_wkt("GEOMETRYCOLLECTION(POINT(1 2),LINESTRING(3 4,5 6))")?
+    let gj: str = to_geojson(gc)?
+    assert gj == "{\"type\":\"GeometryCollection\",\"geometries\":[{\"type\":\"Point\",\"coordinates\":[1.0,2.0]},{\"type\":\"LineString\",\"coordinates\":[[3.0,4.0],[5.0,6.0]]}]}"
+}
+
+test "geojson: rejects non-finite coordinates, malformed JSON, bad types, and depth overflow" {
+    // Non-finite ordinates cannot be emitted to RFC 7946 GeoJSON
+    match try to_geojson(Geometry.point(Coord.xy(std.f64.NAN, 1.0))) {
+        .Err(e) => assert e.kind == .NonFiniteCoord,
+        .Ok(_) => assert false,
+    }
+    match try to_geojson(Geometry.point(Coord.xyz(1.0, 2.0, std.f64.INFINITY))) {
+        .Err(e) => assert e.kind == .NonFiniteCoord,
+        .Ok(_) => assert false,
+    }
+
+    // Invalid JSON
+    match try from_geojson("{not json") {
+        .Err(e) => assert e.kind == .InvalidJson,
+        .Ok(_) => assert false,
+    }
+    // Non-object root
+    match try from_geojson("[1, 2]") {
+        .Err(e) => assert e.kind == .ExpectedObject,
+        .Ok(_) => assert false,
+    }
+    // Missing type
+    match try from_geojson("{\"coordinates\":[1,2]}") {
+        .Err(e) => assert e.kind == .MissingType,
+        .Ok(_) => assert false,
+    }
+    // Unsupported type
+    match try from_geojson("{\"type\":\"Circle\",\"coordinates\":[1,2]}") {
+        .Err(e) => assert e.kind == .UnsupportedType,
+        .Ok(_) => assert false,
+    }
+    // Missing coordinates / geometries
+    match try from_geojson("{\"type\":\"Point\"}") {
+        .Err(e) => assert e.kind == .MissingCoordinates,
+        .Ok(_) => assert false,
+    }
+    match try from_geojson("{\"type\":\"GeometryCollection\"}") {
+        .Err(e) => assert e.kind == .MissingCoordinates,
+        .Ok(_) => assert false,
+    }
+    // Invalid position length or non-numeric element
+    match try from_geojson("{\"type\":\"Point\",\"coordinates\":[1]}") {
+        .Err(e) => assert e.kind == .InvalidPosition,
+        .Ok(_) => assert false,
+    }
+    match try from_geojson("{\"type\":\"Point\",\"coordinates\":[1,2,3,4,5]}") {
+        .Err(e) => assert e.kind == .InvalidPosition,
+        .Ok(_) => assert false,
+    }
+    match try from_geojson("{\"type\":\"Point\",\"coordinates\":[\"x\",2]}") {
+        .Err(e) => assert e.kind == .InvalidPosition,
+        .Ok(_) => assert false,
+    }
+    // Overflowed number -> infinity -> NonFiniteCoord
+    match try from_geojson("{\"type\":\"Point\",\"coordinates\":[1e400,2]}") {
+        .Err(e) => assert e.kind == .NonFiniteCoord,
+        .Ok(_) => assert false,
+    }
+    // Mixed position dimensions inside LineString
+    match try from_geojson("{\"type\":\"LineString\",\"coordinates\":[[1,2],[3,4,5]]}") {
+        .Err(e) => assert e.kind == .DimensionMismatch,
+        .Ok(_) => assert false,
+    }
+
+    // Depth boundary: 64 nested GeometryCollections ok, 65 fails MaxDepthExceeded
+    let ok_b: std.text.Builder = std.text.Builder.with_capacity(4096u64)
+    for _ in 0u64..MAX_GEOJSON_DEPTH {
+        ok_b.push_str("{\"type\":\"GeometryCollection\",\"geometries\":[")
+    }
+    ok_b.push_str("{\"type\":\"Point\",\"coordinates\":[1,2]}")
+    for _ in 0u64..MAX_GEOJSON_DEPTH {
+        ok_b.push_str("]}")
+    }
+    assert from_geojson(ok_b.finish())?.coord_count() == 1u64
+
+    let bad_b: std.text.Builder = std.text.Builder.with_capacity(4096u64)
+    for _ in 0u64..(MAX_GEOJSON_DEPTH + 1u64) {
+        bad_b.push_str("{\"type\":\"GeometryCollection\",\"geometries\":[")
+    }
+    bad_b.push_str("{\"type\":\"Point\",\"coordinates\":[1,2]}")
+    for _ in 0u64..(MAX_GEOJSON_DEPTH + 1u64) {
+        bad_b.push_str("]}")
+    }
+    match try from_geojson(bad_b.finish()) {
+        .Err(e) => {
+            assert e.kind == .MaxDepthExceeded
+            assert e.format().contains("MaxDepthExceeded")
+        },
+        .Ok(_) => assert false,
+    }
+}

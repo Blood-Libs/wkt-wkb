@@ -1,0 +1,778 @@
+/// OGC Simple Features WKT and PostGIS EWKT parser, type inferrer, and writer.
+///
+/// Operates directly over `[u8]` with zero-allocation ASCII case-insensitive keyword matching
+/// (no per-token `to_uppercase()`), supports both ISO `MULTIPOINT ((10 40), EMPTY)` and PostGIS
+/// `MULTIPOINT (10 40, 40 30)` syntax, `Z`/`M`/`ZM` (spaced or fused like `POINTZ`), `LINEARRING`,
+/// EWKT `SRID=<u32>;...`, `max_depth = 64` nesting guard, and direct `std.text.Builder` emission.
+namespace wkt_wkb
+
+/// Maximum allowed nesting depth for `GEOMETRYCOLLECTION` in WKT/EWKT parsing.
+pub const MAX_WKT_DEPTH: u64 = 64u64
+
+// ---------------------------------------------------------------------------
+// Zero-allocation ASCII helpers
+// ---------------------------------------------------------------------------
+
+@inline
+priv fn is_wkt_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+@inline
+priv fn is_wkt_break(b: u8) -> bool {
+    is_wkt_space(b) || b == '(' || b == ')' || b == ',' || b == ';' || b == '=' || b == 0u8
+}
+
+@inline
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+@inline
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
+}
+
+/// Zero-allocation case-insensitive ASCII equality against a lowercase ASCII literal.
+@inline
+priv fn eq_ascii_ci(word: [u8], lower_lit: [u8]) -> bool {
+    if word.len() != lower_lit.len() {
+        return false
+    }
+    for i in 0u64..word.len() {
+        if ascii_lower(word[i]) != lower_lit[i] {
+            return false
+        }
+    }
+    true
+}
+
+@inline
+priv fn check_ascii_word(word: [u8], start: u64) fails { WktError } {
+    for i in 0u64..word.len() {
+        if word[i] >= 128u8 {
+            fail WktError { byte_offset: start + i, kind: .NonAsciiWord }
+        }
+    }
+}
+
+@inline
+priv fn skip_ws(src: [u8], mut pos: u64) {
+    let n: u64 = src.len()
+    while pos < n && is_wkt_space(src[pos]) {
+        pos += 1u64
+    }
+}
+
+@inline
+priv fn scan_token_end(src: [u8], start: u64) -> u64 {
+    let n: u64 = src.len()
+    let i: u64 = start
+    while i < n && !is_wkt_break(src[i]) {
+        i += 1u64
+    }
+    i
+}
+
+@derive(Copy)
+priv struct TypeHeader {
+    priv geom_type: GeometryType,
+    priv explicit_dim: Option<Dimension>,
+}
+
+/// Match a WKT geometry type keyword (optionally fused with `Z`, `M`, or `ZM`), case-insensitively.
+priv fn match_type_keyword(word: [u8]) -> Option<TypeHeader> {
+    let n: u64 = word.len()
+    if n < 5u64 || n > 20u64 {
+        return .None
+    }
+    let c0: u8 = ascii_lower(word[0u64])
+    if c0 == 'p' {
+        if eq_ascii_ci(word, b"point") { return .Some(TypeHeader { geom_type: .Point, explicit_dim: .None }) }
+        if eq_ascii_ci(word, b"pointz") { return .Some(TypeHeader { geom_type: .Point, explicit_dim: .Some(.XYZ) }) }
+        if eq_ascii_ci(word, b"pointm") { return .Some(TypeHeader { geom_type: .Point, explicit_dim: .Some(.XYM) }) }
+        if eq_ascii_ci(word, b"pointzm") { return .Some(TypeHeader { geom_type: .Point, explicit_dim: .Some(.XYZM) }) }
+        if eq_ascii_ci(word, b"polygon") { return .Some(TypeHeader { geom_type: .Polygon, explicit_dim: .None }) }
+        if eq_ascii_ci(word, b"polygonz") { return .Some(TypeHeader { geom_type: .Polygon, explicit_dim: .Some(.XYZ) }) }
+        if eq_ascii_ci(word, b"polygonm") { return .Some(TypeHeader { geom_type: .Polygon, explicit_dim: .Some(.XYM) }) }
+        if eq_ascii_ci(word, b"polygonzm") { return .Some(TypeHeader { geom_type: .Polygon, explicit_dim: .Some(.XYZM) }) }
+        return .None
+    }
+    if c0 == 'l' {
+        if eq_ascii_ci(word, b"linestring") || eq_ascii_ci(word, b"linearring") {
+            return .Some(TypeHeader { geom_type: .LineString, explicit_dim: .None })
+        }
+        if eq_ascii_ci(word, b"linestringz") || eq_ascii_ci(word, b"linearringz") {
+            return .Some(TypeHeader { geom_type: .LineString, explicit_dim: .Some(.XYZ) })
+        }
+        if eq_ascii_ci(word, b"linestringm") || eq_ascii_ci(word, b"linearringm") {
+            return .Some(TypeHeader { geom_type: .LineString, explicit_dim: .Some(.XYM) })
+        }
+        if eq_ascii_ci(word, b"linestringzm") || eq_ascii_ci(word, b"linearringzm") {
+            return .Some(TypeHeader { geom_type: .LineString, explicit_dim: .Some(.XYZM) })
+        }
+        return .None
+    }
+    if c0 == 'm' {
+        if eq_ascii_ci(word, b"multipoint") { return .Some(TypeHeader { geom_type: .MultiPoint, explicit_dim: .None }) }
+        if eq_ascii_ci(word, b"multipointz") { return .Some(TypeHeader { geom_type: .MultiPoint, explicit_dim: .Some(.XYZ) }) }
+        if eq_ascii_ci(word, b"multipointm") { return .Some(TypeHeader { geom_type: .MultiPoint, explicit_dim: .Some(.XYM) }) }
+        if eq_ascii_ci(word, b"multipointzm") { return .Some(TypeHeader { geom_type: .MultiPoint, explicit_dim: .Some(.XYZM) }) }
+        if eq_ascii_ci(word, b"multilinestring") { return .Some(TypeHeader { geom_type: .MultiLineString, explicit_dim: .None }) }
+        if eq_ascii_ci(word, b"multilinestringz") { return .Some(TypeHeader { geom_type: .MultiLineString, explicit_dim: .Some(.XYZ) }) }
+        if eq_ascii_ci(word, b"multilinestringm") { return .Some(TypeHeader { geom_type: .MultiLineString, explicit_dim: .Some(.XYM) }) }
+        if eq_ascii_ci(word, b"multilinestringzm") { return .Some(TypeHeader { geom_type: .MultiLineString, explicit_dim: .Some(.XYZM) }) }
+        if eq_ascii_ci(word, b"multipolygon") { return .Some(TypeHeader { geom_type: .MultiPolygon, explicit_dim: .None }) }
+        if eq_ascii_ci(word, b"multipolygonz") { return .Some(TypeHeader { geom_type: .MultiPolygon, explicit_dim: .Some(.XYZ) }) }
+        if eq_ascii_ci(word, b"multipolygonm") { return .Some(TypeHeader { geom_type: .MultiPolygon, explicit_dim: .Some(.XYM) }) }
+        if eq_ascii_ci(word, b"multipolygonzm") { return .Some(TypeHeader { geom_type: .MultiPolygon, explicit_dim: .Some(.XYZM) }) }
+        return .None
+    }
+    if c0 == 'g' {
+        if eq_ascii_ci(word, b"geometrycollection") { return .Some(TypeHeader { geom_type: .GeometryCollection, explicit_dim: .None }) }
+        if eq_ascii_ci(word, b"geometrycollectionz") { return .Some(TypeHeader { geom_type: .GeometryCollection, explicit_dim: .Some(.XYZ) }) }
+        if eq_ascii_ci(word, b"geometrycollectionm") { return .Some(TypeHeader { geom_type: .GeometryCollection, explicit_dim: .Some(.XYM) }) }
+        if eq_ascii_ci(word, b"geometrycollectionzm") { return .Some(TypeHeader { geom_type: .GeometryCollection, explicit_dim: .Some(.XYZM) }) }
+        return .None
+    }
+    .None
+}
+
+/// Parse an optional PostGIS EWKT `SRID=<u32>;` prefix at `pos`.
+priv fn parse_optional_srid(src: [u8], mut pos: u64) -> Option<u32> fails { WktError } {
+    skip_ws(src, mut pos)
+    let n: u64 = src.len()
+    if pos + 4u64 > n {
+        return .None
+    }
+    let end: u64 = scan_token_end(src, pos)
+    if end - pos != 4u64 || !eq_ascii_ci(src[pos..end], b"srid") {
+        return .None
+    }
+    let srid_start: u64 = pos
+    pos = end
+    skip_ws(src, mut pos)
+    if pos >= n || src[pos] != '=' {
+        fail WktError { byte_offset: srid_start, kind: .InvalidSrid }
+    }
+    pos += 1u64
+    skip_ws(src, mut pos)
+    let digit_start: u64 = pos
+    let acc: u64 = 0u64
+    let max_u32: u64 = std.u32.MAX.to_u64()
+    while pos < n && is_ascii_digit(src[pos]) {
+        acc = acc * 10u64 + (src[pos] - '0').to_u64()
+        if acc > max_u32 {
+            fail WktError { byte_offset: digit_start, kind: .InvalidSrid }
+        }
+        pos += 1u64
+    }
+    if pos == digit_start {
+        fail WktError { byte_offset: digit_start, kind: .InvalidSrid }
+    }
+    skip_ws(src, mut pos)
+    if pos >= n || src[pos] != ';' {
+        fail WktError { byte_offset: pos, kind: .InvalidSrid }
+    }
+    pos += 1u64
+    .Some(acc.to_u32())
+}
+
+/// Parse one floating-point coordinate ordinate (`-12.5`, `+4.2`, `.4`, `1e-5`, `NaN`, `inf`, `-inf`).
+priv fn parse_number(src: [u8], mut pos: u64, axis: Axis) -> f64 fails { WktError } {
+    skip_ws(src, mut pos)
+    let n: u64 = src.len()
+    if pos >= n {
+        fail WktError { byte_offset: pos, kind: .ExpectedNumber(axis) }
+    }
+    let start: u64 = pos
+    let end: u64 = scan_token_end(src, start)
+    if end == start {
+        fail WktError { byte_offset: start, kind: .ExpectedNumber(axis) }
+    }
+    let tok: [u8] = src[start..end]
+    let c0: u8 = tok[0u64]
+    let is_num_start: bool = is_ascii_digit(c0) || c0 == '-' || c0 == '+' || c0 == '.'
+    if is_num_start {
+        let v: f64 = std.num.parse_f64_bytes(tok) catch {
+            std.Malformed { .. } => fail WktError { byte_offset: start, kind: .InvalidNumber },
+        }
+        pos = end
+        return v
+    }
+    let lo: u8 = ascii_lower(c0)
+    if lo == 'n' || lo == 'i' {
+        let v: f64 = std.num.parse_f64_bytes(tok) catch {
+            std.Malformed { .. } => fail WktError { byte_offset: start, kind: .ExpectedNumber(axis) },
+        }
+        pos = end
+        return v
+    }
+    fail WktError { byte_offset: start, kind: .ExpectedNumber(axis) }
+}
+
+/// Parse a coordinate tuple matching `dim` (`2`, `3`, or `4` ordinates).
+priv fn parse_coord(src: [u8], mut pos: u64, dim: Dimension) -> Coord fails { WktError } {
+    let x: f64 = parse_number(src, mut pos, .X)?
+    let y: f64 = parse_number(src, mut pos, .Y)?
+    match dim {
+        .XY => Coord { x, y, z: .None, m: .None },
+        .XYZ => {
+            let z: f64 = parse_number(src, mut pos, .Z)?
+            Coord { x, y, z: .Some(z), m: .None }
+        },
+        .XYM => {
+            let m: f64 = parse_number(src, mut pos, .M)?
+            Coord { x, y, z: .None, m: .Some(m) }
+        },
+        .XYZM => {
+            let z: f64 = parse_number(src, mut pos, .Z)?
+            let m: f64 = parse_number(src, mut pos, .M)?
+            Coord { x, y, z: .Some(z), m: .Some(m) }
+        },
+    }
+}
+
+/// Consume `)` after skipping whitespace, or fail with `MissingCloseParen`.
+@inline
+priv fn expect_close_paren(src: [u8], mut pos: u64) fails { WktError } {
+    skip_ws(src, mut pos)
+    if pos >= src.len() || src[pos] != ')' {
+        fail WktError { byte_offset: pos, kind: .MissingCloseParen }
+    }
+    pos += 1u64
+}
+
+/// If the next token is ASCII case-insensitive `EMPTY`, consume it and return `true`.
+priv fn try_consume_empty(src: [u8], mut pos: u64) -> bool {
+    skip_ws(src, mut pos)
+    let start: u64 = pos
+    let end: u64 = scan_token_end(src, start)
+    if end - start == 5u64 && eq_ascii_ci(src[start..end], b"empty") {
+        pos = end
+        true
+    } else {
+        false
+    }
+}
+
+/// Resolve the dimension qualifier (`Z`, `M`, `ZM`, or none) after a geometry type word.
+priv fn parse_dimension(src: [u8], mut pos: u64, explicit_dim: Option<Dimension>) -> Dimension fails { WktError } {
+    if explicit_dim is .Some(d) {
+        return d
+    }
+    skip_ws(src, mut pos)
+    let n: u64 = src.len()
+    if pos >= n {
+        fail WktError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    if src[pos] == '(' {
+        return .XY
+    }
+    let start: u64 = pos
+    let end: u64 = scan_token_end(src, start)
+    if end == start {
+        return .XY
+    }
+    let word: [u8] = src[start..end]
+    check_ascii_word(word, start)?
+    if eq_ascii_ci(word, b"z") {
+        pos = end
+        return .XYZ
+    }
+    if eq_ascii_ci(word, b"m") {
+        pos = end
+        return .XYM
+    }
+    if eq_ascii_ci(word, b"zm") {
+        pos = end
+        return .XYZM
+    }
+    if eq_ascii_ci(word, b"empty") {
+        return .XY
+    }
+    fail WktError { byte_offset: start, kind: .UnexpectedDimensionWord }
+}
+
+/// Consume either `EMPTY` (returning `true`) or `(` (returning `false`).
+priv fn open_body_or_empty(src: [u8], mut pos: u64) -> bool fails { WktError } {
+    skip_ws(src, mut pos)
+    let n: u64 = src.len()
+    if pos >= n {
+        fail WktError { byte_offset: pos, kind: .MissingOpenParen }
+    }
+    if src[pos] == '(' {
+        pos += 1u64
+        return false
+    }
+    if try_consume_empty(src, mut pos) {
+        return true
+    }
+    fail WktError { byte_offset: pos, kind: .MissingOpenParen }
+}
+
+/// Parse one comma-separated list of coordinates inside an already-opened `(...)`, up to `)`.
+priv fn parse_coord_seq(src: [u8], mut pos: u64, dim: Dimension) -> Vec<Coord> fails { WktError } {
+    let coords: Vec<Coord> = Vec.new<Coord>()
+    let first: Coord = parse_coord(src, mut pos, dim)?
+    coords.push(first)
+    while true {
+        skip_ws(src, mut pos)
+        if pos < src.len() && src[pos] == ',' {
+            pos += 1u64
+            let next_c: Coord = parse_coord(src, mut pos, dim)?
+            coords.push(next_c)
+        } else {
+            break
+        }
+    }
+    expect_close_paren(src, mut pos)?
+    coords
+}
+
+/// Parse a parenthesized coordinate ring or bare `EMPTY` member.
+priv fn parse_ring_member(src: [u8], mut pos: u64, dim: Dimension) -> Vec<Coord> fails { WktError } {
+    if open_body_or_empty(src, mut pos)? {
+        return Vec.new<Coord>()
+    }
+    parse_coord_seq(src, mut pos, dim)?
+}
+
+/// Parse a polygon body (comma-separated rings) inside an already-opened `(...)`, up to `)`.
+priv fn parse_polygon_body(src: [u8], mut pos: u64, dim: Dimension) -> Vec<Vec<Coord>> fails { WktError } {
+    let rings: Vec<Vec<Coord>> = Vec.new<Vec<Coord>>()
+    let first: Vec<Coord> = parse_ring_member(src, mut pos, dim)?
+    rings.push(move first)
+    while true {
+        skip_ws(src, mut pos)
+        if pos < src.len() && src[pos] == ',' {
+            pos += 1u64
+            let next_ring: Vec<Coord> = parse_ring_member(src, mut pos, dim)?
+            rings.push(move next_ring)
+        } else {
+            break
+        }
+    }
+    expect_close_paren(src, mut pos)?
+    rings
+}
+
+/// Parse one member of `MULTIPOINT`: `(x y ...)`, bare `x y ...`, or `EMPTY`.
+priv fn parse_multipoint_member(src: [u8], mut pos: u64, dim: Dimension) -> Option<Coord> fails { WktError } {
+    skip_ws(src, mut pos)
+    if try_consume_empty(src, mut pos) {
+        return .None
+    }
+    if pos < src.len() && src[pos] == '(' {
+        pos += 1u64
+        let c: Coord = parse_coord(src, mut pos, dim)?
+        expect_close_paren(src, mut pos)?
+        return .Some(c)
+    }
+    let c: Coord = parse_coord(src, mut pos, dim)?
+    .Some(c)
+}
+
+/// Parse a single WKT/EWKT geometry starting at `pos` with recursion depth `depth`.
+priv fn parse_geometry_at(src: [u8], mut pos: u64, depth: u64, allow_srid: bool) -> Geometry fails { WktError } {
+    let srid: Option<u32> = if allow_srid {
+        parse_optional_srid(src, mut pos)?
+    } else {
+        .None
+    }
+    skip_ws(src, mut pos)
+    let n: u64 = src.len()
+    if pos >= n {
+        if depth == 0u64 && srid.is_none() {
+            fail WktError { byte_offset: pos, kind: .EmptyInput }
+        }
+        fail WktError { byte_offset: pos, kind: .UnexpectedEof }
+    }
+    let start: u64 = pos
+    let end: u64 = scan_token_end(src, start)
+    if end == start {
+        if depth > 0u64 {
+            fail WktError { byte_offset: start, kind: .ExpectedWordInCollection }
+        }
+        fail WktError { byte_offset: start, kind: .UnexpectedChar }
+    }
+    let word: [u8] = src[start..end]
+    check_ascii_word(word, start)?
+    let .Some(hdr) = match_type_keyword(word) else {
+        fail WktError { byte_offset: start, kind: .InvalidType }
+    }
+    pos = end
+    let dim: Dimension = parse_dimension(src, mut pos, hdr.explicit_dim)?
+
+    match hdr.geom_type {
+        .Point => {
+            if open_body_or_empty(src, mut pos)? {
+                return Geometry { dim, srid, kind: .Point(.None) }
+            }
+            let c: Coord = parse_coord(src, mut pos, dim)?
+            expect_close_paren(src, mut pos)?
+            Geometry { dim, srid, kind: .Point(.Some(c)) }
+        },
+        .LineString => {
+            if open_body_or_empty(src, mut pos)? {
+                return Geometry { dim, srid, kind: .LineString(Vec.new<Coord>()) }
+            }
+            let coords: Vec<Coord> = parse_coord_seq(src, mut pos, dim)?
+            Geometry { dim, srid, kind: .LineString(move coords) }
+        },
+        .Polygon => {
+            if open_body_or_empty(src, mut pos)? {
+                return Geometry { dim, srid, kind: .Polygon(Vec.new<Vec<Coord>>()) }
+            }
+            let rings: Vec<Vec<Coord>> = parse_polygon_body(src, mut pos, dim)?
+            Geometry { dim, srid, kind: .Polygon(move rings) }
+        },
+        .MultiPoint => {
+            if open_body_or_empty(src, mut pos)? {
+                return Geometry { dim, srid, kind: .MultiPoint(Vec.new<Option<Coord>>()) }
+            }
+            let pts: Vec<Option<Coord>> = Vec.new<Option<Coord>>()
+            let first: Option<Coord> = parse_multipoint_member(src, mut pos, dim)?
+            pts.push(first)
+            while true {
+                skip_ws(src, mut pos)
+                if pos < src.len() && src[pos] == ',' {
+                    pos += 1u64
+                    let next_pt: Option<Coord> = parse_multipoint_member(src, mut pos, dim)?
+                    pts.push(next_pt)
+                } else {
+                    break
+                }
+            }
+            expect_close_paren(src, mut pos)?
+            Geometry { dim, srid, kind: .MultiPoint(move pts) }
+        },
+        .MultiLineString => {
+            if open_body_or_empty(src, mut pos)? {
+                return Geometry { dim, srid, kind: .MultiLineString(Vec.new<Vec<Coord>>()) }
+            }
+            let lines: Vec<Vec<Coord>> = Vec.new<Vec<Coord>>()
+            let first: Vec<Coord> = parse_ring_member(src, mut pos, dim)?
+            lines.push(move first)
+            while true {
+                skip_ws(src, mut pos)
+                if pos < src.len() && src[pos] == ',' {
+                    pos += 1u64
+                    let next_line: Vec<Coord> = parse_ring_member(src, mut pos, dim)?
+                    lines.push(move next_line)
+                } else {
+                    break
+                }
+            }
+            expect_close_paren(src, mut pos)?
+            Geometry { dim, srid, kind: .MultiLineString(move lines) }
+        },
+        .MultiPolygon => {
+            if open_body_or_empty(src, mut pos)? {
+                return Geometry { dim, srid, kind: .MultiPolygon(Vec.new<Vec<Vec<Coord>>>()) }
+            }
+            let polys: Vec<Vec<Vec<Coord>>> = Vec.new<Vec<Vec<Coord>>>()
+            let first: Vec<Vec<Coord>> = if open_body_or_empty(src, mut pos)? {
+                Vec.new<Vec<Coord>>()
+            } else {
+                parse_polygon_body(src, mut pos, dim)?
+            }
+            polys.push(move first)
+            while true {
+                skip_ws(src, mut pos)
+                if pos < src.len() && src[pos] == ',' {
+                    pos += 1u64
+                    let next_poly: Vec<Vec<Coord>> = if open_body_or_empty(src, mut pos)? {
+                        Vec.new<Vec<Coord>>()
+                    } else {
+                        parse_polygon_body(src, mut pos, dim)?
+                    }
+                    polys.push(move next_poly)
+                } else {
+                    break
+                }
+            }
+            expect_close_paren(src, mut pos)?
+            Geometry { dim, srid, kind: .MultiPolygon(move polys) }
+        },
+        .GeometryCollection => {
+            if depth >= MAX_WKT_DEPTH {
+                fail WktError { byte_offset: start, kind: .MaxDepthExceeded }
+            }
+            if open_body_or_empty(src, mut pos)? {
+                return Geometry { dim, srid, kind: .GeometryCollection(Vec.new<Geometry>()) }
+            }
+            let geoms: Vec<Geometry> = Vec.new<Geometry>()
+            let first: Geometry = parse_geometry_at(src, mut pos, depth + 1u64, allow_srid)?
+            geoms.push(move first)
+            while true {
+                skip_ws(src, mut pos)
+                if pos < src.len() && src[pos] == ',' {
+                    pos += 1u64
+                    let next_g: Geometry = parse_geometry_at(src, mut pos, depth + 1u64, allow_srid)?
+                    geoms.push(move next_g)
+                } else {
+                    break
+                }
+            }
+            expect_close_paren(src, mut pos)?
+            Geometry { dim, srid, kind: .GeometryCollection(move geoms) }
+        },
+    }
+}
+
+/// Parse a WKT or PostGIS EWKT byte slice into a `Geometry`.
+pub fn parse_wkt_bytes(bytes: [u8]) -> Geometry fails { WktError } {
+    let pos: u64 = 0u64
+    let geom: Geometry = parse_geometry_at(bytes, mut pos, 0u64, true)?
+    skip_ws(bytes, mut pos)
+    if pos < bytes.len() {
+        fail WktError { byte_offset: pos, kind: .UnexpectedTrailingInput }
+    }
+    geom
+}
+
+/// Parse a WKT or PostGIS EWKT string into a `Geometry`.
+@inline
+pub fn parse_wkt(input: str) -> Geometry fails { WktError } {
+    parse_wkt_bytes(input)?
+}
+
+/// Parse a PostGIS EWKT byte slice (with optional `SRID=<u32>;` prefix) into a `Geometry`.
+@inline
+pub fn parse_ewkt_bytes(bytes: [u8]) -> Geometry fails { WktError } {
+    parse_wkt_bytes(bytes)?
+}
+
+/// Parse a PostGIS EWKT string (with optional `SRID=<u32>;` prefix) into a `Geometry`.
+@inline
+pub fn parse_ewkt(input: str) -> Geometry fails { WktError } {
+    parse_wkt_bytes(input)?
+}
+
+/// Zero-allocation inspection of the leading `(GeometryType, Dimension)` of a WKT or EWKT buffer.
+pub fn infer_type_bytes(bytes: [u8]) -> (GeometryType, Dimension) fails { WktError } {
+    let pos: u64 = 0u64
+    let _ = parse_optional_srid(bytes, mut pos)?
+    skip_ws(bytes, mut pos)
+    if pos >= bytes.len() {
+        fail WktError { byte_offset: pos, kind: .EmptyInput }
+    }
+    let start: u64 = pos
+    let end: u64 = scan_token_end(bytes, start)
+    if end == start {
+        fail WktError { byte_offset: start, kind: .UnexpectedChar }
+    }
+    let word: [u8] = bytes[start..end]
+    check_ascii_word(word, start)?
+    let .Some(hdr) = match_type_keyword(word) else {
+        fail WktError { byte_offset: start, kind: .InvalidType }
+    }
+    pos = end
+    let dim: Dimension = parse_dimension(bytes, mut pos, hdr.explicit_dim)?
+    let _ = open_body_or_empty(bytes, mut pos)?
+    (hdr.geom_type, dim)
+}
+
+/// Zero-allocation inspection of the leading `(GeometryType, Dimension)` of a WKT or EWKT string.
+@inline
+pub fn infer_type(input: str) -> (GeometryType, Dimension) fails { WktError } {
+    infer_type_bytes(input)?
+}
+
+// ---------------------------------------------------------------------------
+// WKT / EWKT Writer (direct into pre-allocated std.text.Builder)
+// ---------------------------------------------------------------------------
+
+priv fn estimate_wkt_len(geom: Geometry, include_srid: bool) -> u64 {
+    let base: u64 = if include_srid && geom.srid.is_some() { 16u64 } else { 0u64 }
+    let coords: u64 = geom.coord_count()
+    let per_coord: u64 = geom.dim.coord_len() * 10u64 + 2u64
+    base + 24u64 + coords * per_coord
+}
+
+@inline
+priv fn write_f64_compact(mut out: std.text.Builder, v: f64) {
+    let tmp: str = ""
+    std.text.push_f64_shortest_compact(mut tmp, v)
+    out.push_str(tmp)
+}
+
+priv fn write_coord(mut out: std.text.Builder, c: Coord, dim: Dimension) {
+    write_f64_compact(mut out, c.x)
+    out.push_byte(' ')
+    write_f64_compact(mut out, c.y)
+    match dim {
+        .XY => (),
+        .XYZ => {
+            out.push_byte(' ')
+            write_f64_compact(mut out, c.z ?? 0.0)
+        },
+        .XYM => {
+            out.push_byte(' ')
+            write_f64_compact(mut out, c.m ?? 0.0)
+        },
+        .XYZM => {
+            out.push_byte(' ')
+            write_f64_compact(mut out, c.z ?? 0.0)
+            out.push_byte(' ')
+            write_f64_compact(mut out, c.m ?? 0.0)
+        },
+    }
+}
+
+priv fn write_coord_list(mut out: std.text.Builder, coords: Vec<Coord>, dim: Dimension) {
+    out.push_byte('(')
+    for i in 0u64..coords.len() {
+        if i > 0u64 {
+            out.push_byte(',')
+        }
+        write_coord(mut out, coords[i], dim)
+    }
+    out.push_byte(')')
+}
+
+priv fn write_polygon_rings(mut out: std.text.Builder, rings: Vec<Vec<Coord>>, dim: Dimension) {
+    out.push_byte('(')
+    for i in 0u64..rings.len() {
+        if i > 0u64 {
+            out.push_byte(',')
+        }
+        if rings[i].is_empty() {
+            out.push_str("EMPTY")
+        } else {
+            write_coord_list(mut out, rings[i], dim)
+        }
+    }
+    out.push_byte(')')
+}
+
+priv fn write_geom_inner(mut out: std.text.Builder, geom: Geometry) {
+    let dim: Dimension = geom.dim
+    out.push_str(geom.geometry_type().wkt_name())
+    out.push_str(dim.wkt_suffix())
+    match geom.kind {
+        .Point(opt) => match opt {
+            .None => out.push_str(" EMPTY"),
+            .Some(c) => {
+                out.push_byte('(')
+                write_coord(mut out, c, dim)
+                out.push_byte(')')
+            },
+        },
+        .LineString(coords) => {
+            if coords.is_empty() {
+                out.push_str(" EMPTY")
+            } else {
+                write_coord_list(mut out, coords, dim)
+            }
+        },
+        .Polygon(rings) => {
+            if rings.is_empty() {
+                out.push_str(" EMPTY")
+            } else {
+                write_polygon_rings(mut out, rings, dim)
+            }
+        },
+        .MultiPoint(pts) => {
+            if pts.is_empty() {
+                out.push_str(" EMPTY")
+            } else {
+                out.push_byte('(')
+                for i in 0u64..pts.len() {
+                    if i > 0u64 {
+                        out.push_byte(',')
+                    }
+                    match pts[i] {
+                        .None => out.push_str("EMPTY"),
+                        .Some(c) => {
+                            out.push_byte('(')
+                            write_coord(mut out, c, dim)
+                            out.push_byte(')')
+                        },
+                    }
+                }
+                out.push_byte(')')
+            }
+        },
+        .MultiLineString(lines) => {
+            if lines.is_empty() {
+                out.push_str(" EMPTY")
+            } else {
+                out.push_byte('(')
+                for i in 0u64..lines.len() {
+                    if i > 0u64 {
+                        out.push_byte(',')
+                    }
+                    if lines[i].is_empty() {
+                        out.push_str("EMPTY")
+                    } else {
+                        write_coord_list(mut out, lines[i], dim)
+                    }
+                }
+                out.push_byte(')')
+            }
+        },
+        .MultiPolygon(polys) => {
+            if polys.is_empty() {
+                out.push_str(" EMPTY")
+            } else {
+                out.push_byte('(')
+                for i in 0u64..polys.len() {
+                    if i > 0u64 {
+                        out.push_byte(',')
+                    }
+                    if polys[i].is_empty() {
+                        out.push_str("EMPTY")
+                    } else {
+                        write_polygon_rings(mut out, polys[i], dim)
+                    }
+                }
+                out.push_byte(')')
+            }
+        },
+        .GeometryCollection(geoms) => {
+            if geoms.is_empty() {
+                out.push_str(" EMPTY")
+            } else {
+                out.push_byte('(')
+                for i in 0u64..geoms.len() {
+                    if i > 0u64 {
+                        out.push_byte(',')
+                    }
+                    write_geom_inner(mut out, geoms[i])
+                }
+                out.push_byte(')')
+            }
+        },
+    }
+}
+
+/// Append canonical ISO WKT (without `SRID=` prefix) for `geom` directly into `out`.
+pub fn to_wkt_into(geom: Geometry, mut out: std.text.Builder) {
+    write_geom_inner(mut out, geom)
+}
+
+/// Append PostGIS EWKT (prepending `SRID=<id>;` when `geom.srid` is `Some`) directly into `out`.
+pub fn to_ewkt_into(geom: Geometry, mut out: std.text.Builder) {
+    if geom.srid is .Some(id) {
+        out.push_str("SRID=")
+        out.push_u64(id.to_u64())
+        out.push_byte(';')
+    }
+    write_geom_inner(mut out, geom)
+}
+
+/// Serialize `geom` to canonical ISO WKT (pre-allocated single buffer).
+pub fn to_wkt(geom: Geometry) -> str {
+    let out: std.text.Builder = std.text.Builder.with_capacity(estimate_wkt_len(geom, false))
+    to_wkt_into(geom, mut out)
+    out.finish()
+}
+
+/// Serialize `geom` to PostGIS EWKT (pre-allocated single buffer; emits `SRID=<id>;` when present).
+pub fn to_ewkt(geom: Geometry) -> str {
+    let out: std.text.Builder = std.text.Builder.with_capacity(estimate_wkt_len(geom, true))
+    to_ewkt_into(geom, mut out)
+    out.finish()
+}

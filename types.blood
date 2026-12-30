@@ -1,0 +1,747 @@
+/// OGC Simple Features 1.2.1 geometry model (`Dimension`, `GeometryType`, `Coord`, `BBox`,
+/// `GeometryKind`, `Geometry`), byte-order (`Endian`), error types, and structural utilities.
+namespace wkt_wkb
+
+/// Coordinate dimensionality according to OGC Simple Feature Access 1.2.1 / ISO 13249-3.
+@derive(Copy, Eq, Show)
+pub enum Dimension {
+    /// 2D planar coordinates (`X Y`).
+    XY,
+    /// 3D coordinates with elevation (`X Y Z`).
+    XYZ,
+    /// 2D coordinates with linear measure (`X Y M`).
+    XYM,
+    /// 4D coordinates with elevation and measure (`X Y Z M`).
+    XYZM,
+}
+
+/// Number of `f64` ordinates per coordinate for `d` (`2`, `3`, or `4`).
+@inline
+pub fn Dimension.coord_len(d: Dimension) -> u64 {
+    match d {
+        .XY => 2u64,
+        .XYZ => 3u64,
+        .XYM => 3u64,
+        .XYZM => 4u64,
+    }
+}
+
+/// Byte stride per coordinate in WKB (`16`, `24`, or `32`).
+@inline
+pub fn Dimension.wkb_coord_bytes(d: Dimension) -> u64 {
+    d.coord_len() * 8u64
+}
+
+/// Whether `d` includes a Z elevation ordinate (`XYZ` or `XYZM`).
+@inline
+pub fn Dimension.has_z(d: Dimension) -> bool {
+    d is .XYZ | .XYZM
+}
+
+/// Whether `d` includes an M measure ordinate (`XYM` or `XYZM`).
+@inline
+pub fn Dimension.has_m(d: Dimension) -> bool {
+    d is .XYM | .XYZM
+}
+
+/// ISO WKB numeric offset added to base geometry type codes `1..=7` (`0`, `1000`, `2000`, `3000`).
+@inline
+pub fn Dimension.iso_wkb_offset(d: Dimension) -> u32 {
+    match d {
+        .XY => 0u32,
+        .XYZ => 1000u32,
+        .XYM => 2000u32,
+        .XYZM => 3000u32,
+    }
+}
+
+/// Canonical WKT dimension suffix (`""`, `" Z"`, `" M"`, or `" ZM"`).
+@inline
+pub fn Dimension.wkt_suffix(d: Dimension) -> str {
+    match d {
+        .XY => "",
+        .XYZ => " Z",
+        .XYM => " M",
+        .XYZM => " ZM",
+    }
+}
+
+/// Discriminant for the 7 OGC Simple Features geometry types.
+@derive(Copy, Eq, Show)
+pub enum GeometryType {
+    Point,
+    LineString,
+    Polygon,
+    MultiPoint,
+    MultiLineString,
+    MultiPolygon,
+    GeometryCollection,
+}
+
+/// Base ISO/OGC WKB type code (`1..=7`).
+@inline
+pub fn GeometryType.wkb_code(t: GeometryType) -> u32 {
+    match t {
+        .Point => 1u32,
+        .LineString => 2u32,
+        .Polygon => 3u32,
+        .MultiPoint => 4u32,
+        .MultiLineString => 5u32,
+        .MultiPolygon => 6u32,
+        .GeometryCollection => 7u32,
+    }
+}
+
+/// Decode a base OGC WKB type code (`1..=7`) into a `GeometryType`.
+@inline
+pub fn GeometryType.from_wkb_code(code: u32) -> Option<GeometryType> {
+    match code {
+        1u32 => .Some(.Point),
+        2u32 => .Some(.LineString),
+        3u32 => .Some(.Polygon),
+        4u32 => .Some(.MultiPoint),
+        5u32 => .Some(.MultiLineString),
+        6u32 => .Some(.MultiPolygon),
+        7u32 => .Some(.GeometryCollection),
+        _ => .None,
+    }
+}
+
+/// Canonical uppercase WKT keyword for `t`.
+@inline
+pub fn GeometryType.wkt_name(t: GeometryType) -> str {
+    match t {
+        .Point => "POINT",
+        .LineString => "LINESTRING",
+        .Polygon => "POLYGON",
+        .MultiPoint => "MULTIPOINT",
+        .MultiLineString => "MULTILINESTRING",
+        .MultiPolygon => "MULTIPOLYGON",
+        .GeometryCollection => "GEOMETRYCOLLECTION",
+    }
+}
+
+/// Wire byte order for WKB and EWKB binary encoding (`XDR = 0`, `NDR = 1`).
+@derive(Copy, Eq, Show)
+pub enum Endian {
+    /// Big-endian (XDR, wire byte `0x00`).
+    Big,
+    /// Little-endian (NDR, wire byte `0x01`).
+    Little,
+}
+
+/// Wire tag byte for `e` (`0u8` for `Big`, `1u8` for `Little`).
+@inline
+pub fn Endian.to_byte(e: Endian) -> u8 {
+    match e {
+        .Big => 0u8,
+        .Little => 1u8,
+    }
+}
+
+/// Decode a WKB byte-order tag (`0u8` -> `Big`, `1u8` -> `Little`).
+@inline
+pub fn Endian.from_byte(b: u8) -> Option<Endian> {
+    if b == 0u8 {
+        .Some(.Big)
+    } else if b == 1u8 {
+        .Some(.Little)
+    } else {
+        .None
+    }
+}
+
+/// A compact, copyable coordinate supporting `XY`, `XYZ`, `XYM`, and `XYZM`.
+@derive(Copy, Eq, Show)
+pub struct Coord {
+    pub x: f64,
+    pub y: f64,
+    pub z: Option<f64> = Option.None,
+    pub m: Option<f64> = Option.None,
+}
+
+/// Construct a 2D (`XY`) coordinate.
+@inline
+pub fn Coord.xy(x: f64, y: f64) -> Coord {
+    Coord { x, y, z: .None, m: .None }
+}
+
+/// Construct a 3D (`XYZ`) coordinate.
+@inline
+pub fn Coord.xyz(x: f64, y: f64, z: f64) -> Coord {
+    Coord { x, y, z: .Some(z), m: .None }
+}
+
+/// Construct a measured 2D (`XYM`) coordinate.
+@inline
+pub fn Coord.xym(x: f64, y: f64, m: f64) -> Coord {
+    Coord { x, y, z: .None, m: .Some(m) }
+}
+
+/// Construct a 4D (`XYZM`) coordinate.
+@inline
+pub fn Coord.xyzm(x: f64, y: f64, z: f64, m: f64) -> Coord {
+    Coord { x, y, z: .Some(z), m: .Some(m) }
+}
+
+/// Infer the `Dimension` of `c` from the presence of `z` and `m`.
+@inline
+pub fn Coord.dimension(c: Coord) -> Dimension {
+    match (c.z, c.m) {
+        (.Some(_), .Some(_)) => .XYZM,
+        (.Some(_), .None) => .XYZ,
+        (.None, .Some(_)) => .XYM,
+        (.None, .None) => .XY,
+    }
+}
+
+/// Whether all present ordinates of `c` are `NaN` (the WKB representation of `POINT EMPTY`).
+@inline
+pub fn Coord.is_all_nan(c: Coord) -> bool {
+    if !c.x.is_nan() || !c.y.is_nan() {
+        return false
+    }
+    let z_ok: bool = match c.z {
+        .Some(v) => v.is_nan(),
+        .None => true,
+    }
+    if !z_ok {
+        return false
+    }
+    match c.m {
+        .Some(v) => v.is_nan(),
+        .None => true,
+    }
+}
+
+/// Whether every present ordinate of `c` is finite (neither `NaN` nor `±inf`).
+@inline
+pub fn Coord.is_finite(c: Coord) -> bool {
+    if !c.x.is_finite() || !c.y.is_finite() {
+        return false
+    }
+    let z_ok: bool = match c.z {
+        .Some(v) => v.is_finite(),
+        .None => true,
+    }
+    if !z_ok {
+        return false
+    }
+    match c.m {
+        .Some(v) => v.is_finite(),
+        .None => true,
+    }
+}
+
+/// 2D axis-aligned bounding box (`min_x <= max_x`, `min_y <= max_y`).
+@derive(Copy, Eq, Show)
+pub struct BBox {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+/// Construct a bounding box from a single coordinate.
+@inline
+pub fn BBox.from_point(x: f64, y: f64) -> BBox {
+    BBox { min_x: x, min_y: y, max_x: x, max_y: y }
+}
+
+/// Expand `b` to include `(x, y)` (ignoring `NaN` ordinates).
+@inline
+pub fn BBox.expand(b: BBox, x: f64, y: f64) -> BBox {
+    if x.is_nan() || y.is_nan() {
+        return b
+    }
+    BBox {
+        min_x: if x < b.min_x { x } else { b.min_x },
+        min_y: if y < b.min_y { y } else { b.min_y },
+        max_x: if x > b.max_x { x } else { b.max_x },
+        max_y: if y > b.max_y { y } else { b.max_y },
+    }
+}
+
+/// Whether `(x, y)` lies inside or on the closed boundary of `b`.
+@inline
+pub fn BBox.contains(b: BBox, x: f64, y: f64) -> bool {
+    x >= b.min_x && x <= b.max_x && y >= b.min_y && y <= b.max_y
+}
+
+/// Whether two bounding boxes overlap (including touching edges).
+@inline
+pub fn BBox.intersects(a: BBox, b: BBox) -> bool {
+    a.min_x <= b.max_x && a.max_x >= b.min_x && a.min_y <= b.max_y && a.max_y >= b.min_y
+}
+
+/// Variant payload for all 7 OGC Simple Features geometry types.
+@derive(Eq, Show)
+pub enum GeometryKind {
+    /// A 0D point (`None` represents `POINT EMPTY`).
+    Point(Option<Coord>),
+    /// A 1D sequence of coordinates (empty `Vec` represents `LINESTRING EMPTY`).
+    LineString(Vec<Coord>),
+    /// A 2D polygon: exterior ring at index 0 followed by zero or more interior hole rings.
+    Polygon(Vec<Vec<Coord>>),
+    /// A homogeneous collection of points (each member may be `None` for `EMPTY`).
+    MultiPoint(Vec<Option<Coord>>),
+    /// A homogeneous collection of line strings.
+    MultiLineString(Vec<Vec<Coord>>),
+    /// A homogeneous collection of polygons.
+    MultiPolygon(Vec<Vec<Vec<Coord>>>),
+    /// A heterogeneous collection of geometries (arbitrarily nested up to depth limit).
+    GeometryCollection(Vec<Geometry>),
+}
+
+/// An OGC Simple Features geometry carrying coordinate dimension and optional PostGIS SRID.
+@derive(Eq, Show)
+pub struct Geometry {
+    pub dim: Dimension,
+    pub srid: Option<u32> = Option.None,
+    pub kind: GeometryKind,
+}
+
+/// Construct a `Geometry` with explicit dimension, SRID, and kind.
+@inline
+pub fn Geometry.new(dim: Dimension, srid: Option<u32>, move kind: GeometryKind) -> Geometry {
+    Geometry { dim, srid, kind: move kind }
+}
+
+/// Return a copy of `g` with its `srid` set to `srid`.
+@inline
+pub fn Geometry.with_srid(move g: Geometry, srid: u32) -> Geometry {
+    Geometry { dim: g.dim, srid: .Some(srid), kind: move g.kind }
+}
+
+/// Construct a non-empty `Point` geometry, inferring its `Dimension` from `coord`.
+@inline
+pub fn Geometry.point(coord: Coord) -> Geometry {
+    Geometry { dim: coord.dimension(), srid: .None, kind: .Point(.Some(coord)) }
+}
+
+/// Construct a `POINT EMPTY` geometry with the given `Dimension`.
+@inline
+pub fn Geometry.point_empty(dim: Dimension) -> Geometry {
+    Geometry { dim, srid: .None, kind: .Point(.None) }
+}
+
+/// Construct a `LineString` geometry with the given `Dimension`.
+@inline
+pub fn Geometry.linestring(dim: Dimension, move coords: Vec<Coord>) -> Geometry {
+    Geometry { dim, srid: .None, kind: .LineString(move coords) }
+}
+
+/// Construct a `Polygon` geometry with the given `Dimension`.
+@inline
+pub fn Geometry.polygon(dim: Dimension, move rings: Vec<Vec<Coord>>) -> Geometry {
+    Geometry { dim, srid: .None, kind: .Polygon(move rings) }
+}
+
+/// Construct a `MultiPoint` geometry with the given `Dimension`.
+@inline
+pub fn Geometry.multipoint(dim: Dimension, move points: Vec<Option<Coord>>) -> Geometry {
+    Geometry { dim, srid: .None, kind: .MultiPoint(move points) }
+}
+
+/// Construct a `MultiLineString` geometry with the given `Dimension`.
+@inline
+pub fn Geometry.multilinestring(dim: Dimension, move lines: Vec<Vec<Coord>>) -> Geometry {
+    Geometry { dim, srid: .None, kind: .MultiLineString(move lines) }
+}
+
+/// Construct a `MultiPolygon` geometry with the given `Dimension`.
+@inline
+pub fn Geometry.multipolygon(dim: Dimension, move polys: Vec<Vec<Vec<Coord>>>) -> Geometry {
+    Geometry { dim, srid: .None, kind: .MultiPolygon(move polys) }
+}
+
+/// Construct a `GeometryCollection` geometry with the given `Dimension`.
+@inline
+pub fn Geometry.collection(dim: Dimension, move geoms: Vec<Geometry>) -> Geometry {
+    Geometry { dim, srid: .None, kind: .GeometryCollection(move geoms) }
+}
+
+/// Return the OGC `GeometryType` discriminant of `g`.
+@inline
+pub fn Geometry.geometry_type(g: Geometry) -> GeometryType {
+    match g.kind {
+        .Point(_) => .Point,
+        .LineString(_) => .LineString,
+        .Polygon(_) => .Polygon,
+        .MultiPoint(_) => .MultiPoint,
+        .MultiLineString(_) => .MultiLineString,
+        .MultiPolygon(_) => .MultiPolygon,
+        .GeometryCollection(_) => .GeometryCollection,
+    }
+}
+
+/// Total number of coordinate tuples contained anywhere in `g`.
+pub fn Geometry.coord_count(g: Geometry) -> u64 {
+    match g.kind {
+        .Point(opt) => match opt {
+            .Some(_) => 1u64,
+            .None => 0u64,
+        },
+        .LineString(coords) => coords.len(),
+        .Polygon(rings) => {
+            let total: u64 = 0u64
+            for ring in rings {
+                total += ring.len()
+            }
+            total
+        },
+        .MultiPoint(pts) => {
+            let total: u64 = 0u64
+            for pt in pts {
+                if pt.is_some() {
+                    total += 1u64
+                }
+            }
+            total
+        },
+        .MultiLineString(lines) => {
+            let total: u64 = 0u64
+            for line in lines {
+                total += line.len()
+            }
+            total
+        },
+        .MultiPolygon(polys) => {
+            let total: u64 = 0u64
+            for poly in polys {
+                for ring in poly {
+                    total += ring.len()
+                }
+            }
+            total
+        },
+        .GeometryCollection(geoms) => {
+            let total: u64 = 0u64
+            for sub in geoms {
+                total += sub.coord_count()
+            }
+            total
+        },
+    }
+}
+
+/// Whether `g` contains zero coordinates (OGC `ST_IsEmpty` semantics).
+@inline
+pub fn Geometry.is_empty(g: Geometry) -> bool {
+    g.coord_count() == 0u64
+}
+
+priv fn bbox_include_coord(cur: Option<BBox>, c: Coord) -> Option<BBox> {
+    if c.x.is_nan() || c.y.is_nan() {
+        return cur
+    }
+    match cur {
+        .None => .Some(BBox.from_point(c.x, c.y)),
+        .Some(b) => .Some(b.expand(c.x, c.y)),
+    }
+}
+
+priv fn bbox_include_ring(cur: Option<BBox>, coords: Vec<Coord>) -> Option<BBox> {
+    let acc: Option<BBox> = cur
+    for c in coords {
+        acc = bbox_include_coord(acc, c)
+    }
+    acc
+}
+
+priv fn bbox_accum(cur: Option<BBox>, g: Geometry) -> Option<BBox> {
+    match g.kind {
+        .Point(opt) => match opt {
+            .Some(c) => bbox_include_coord(cur, c),
+            .None => cur,
+        },
+        .LineString(coords) => bbox_include_ring(cur, coords),
+        .Polygon(rings) => {
+            let acc: Option<BBox> = cur
+            for ring in rings {
+                acc = bbox_include_ring(acc, ring)
+            }
+            acc
+        },
+        .MultiPoint(pts) => {
+            let acc: Option<BBox> = cur
+            for pt in pts {
+                if pt is .Some(c) {
+                    acc = bbox_include_coord(acc, c)
+                }
+            }
+            acc
+        },
+        .MultiLineString(lines) => {
+            let acc: Option<BBox> = cur
+            for line in lines {
+                acc = bbox_include_ring(acc, line)
+            }
+            acc
+        },
+        .MultiPolygon(polys) => {
+            let acc: Option<BBox> = cur
+            for poly in polys {
+                for ring in poly {
+                    acc = bbox_include_ring(acc, ring)
+                }
+            }
+            acc
+        },
+        .GeometryCollection(geoms) => {
+            let acc: Option<BBox> = cur
+            for sub in geoms {
+                acc = bbox_accum(acc, sub)
+            }
+            acc
+        },
+    }
+}
+
+/// Compute the 2D axis-aligned bounding box of all non-`NaN` coordinates in `g`.
+/// Returns `.None` when `g` is empty or has only `NaN` X/Y ordinates.
+pub fn Geometry.bbox(g: Geometry) -> Option<BBox> {
+    bbox_accum(.None, g)
+}
+
+/// Compare two `f64` ordinates treating `-0.0 == +0.0` and any two `NaN`s as equal.
+@inline
+pub fn f64_eq_reflexive(a: f64, b: f64) -> bool {
+    if a.is_nan() && b.is_nan() {
+        true
+    } else {
+        a == b
+    }
+}
+
+priv fn opt_f64_eq(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (.None, .None) => true,
+        (.Some(x), .Some(y)) => f64_eq_reflexive(x, y),
+        _ => false,
+    }
+}
+
+/// Structural equality on coordinates (NaN-reflexive, `-0.0 == +0.0`).
+@inline
+pub fn coord_eq(a: Coord, b: Coord) -> bool {
+    f64_eq_reflexive(a.x, b.x)
+        && f64_eq_reflexive(a.y, b.y)
+        && opt_f64_eq(a.z, b.z)
+        && opt_f64_eq(a.m, b.m)
+}
+
+priv fn coord_vec_eq(a: Vec<Coord>, b: Vec<Coord>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        if !coord_eq(a[i], b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn ring_vec_eq(a: Vec<Vec<Coord>>, b: Vec<Vec<Coord>>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        if !coord_vec_eq(a[i], b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn opt_coord_vec_eq(a: Vec<Option<Coord>>, b: Vec<Option<Coord>>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        let eq: bool = match (a[i], b[i]) {
+            (.None, .None) => true,
+            (.Some(x), .Some(y)) => coord_eq(x, y),
+            _ => false,
+        }
+        if !eq {
+            return false
+        }
+    }
+    true
+}
+
+priv fn poly_vec_eq(a: Vec<Vec<Vec<Coord>>>, b: Vec<Vec<Vec<Coord>>>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        if !ring_vec_eq(a[i], b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Deep structural equality on two `Geometry` values (comparing `dim`, `srid`, `kind`,
+/// and all nested coordinates with NaN-reflexive float comparison).
+pub fn geom_eq(a: Geometry, b: Geometry) -> bool {
+    if a.dim != b.dim || a.srid != b.srid {
+        return false
+    }
+    match (a.kind, b.kind) {
+        (.Point(pa), .Point(pb)) => match (pa, pb) {
+            (.None, .None) => true,
+            (.Some(ca), .Some(cb)) => coord_eq(ca, cb),
+            _ => false,
+        },
+        (.LineString(la), .LineString(lb)) => coord_vec_eq(la, lb),
+        (.Polygon(ra), .Polygon(rb)) => ring_vec_eq(ra, rb),
+        (.MultiPoint(ma), .MultiPoint(mb)) => opt_coord_vec_eq(ma, mb),
+        (.MultiLineString(mla), .MultiLineString(mlb)) => ring_vec_eq(mla, mlb),
+        (.MultiPolygon(mpa), .MultiPolygon(mpb)) => poly_vec_eq(mpa, mpb),
+        (.GeometryCollection(ga), .GeometryCollection(gb)) => {
+            if ga.len() != gb.len() {
+                return false
+            }
+            for i in 0u64..ga.len() {
+                if !geom_eq(ga[i], gb[i]) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Error types (Copy, zero-allocation)
+// ---------------------------------------------------------------------------
+
+/// Coordinate axis named in WKT syntax errors.
+@derive(Copy, Eq, Show)
+pub enum Axis {
+    X,
+    Y,
+    Z,
+    M,
+}
+
+/// Specific reason a WKT or EWKT string failed to parse.
+@derive(Copy, Eq, Show)
+pub enum WktErrorKind {
+    /// Input was empty or contained only whitespace.
+    EmptyInput,
+    /// Unrecognized geometry type keyword.
+    InvalidType,
+    /// Encountered a non-ASCII byte inside a WKT keyword.
+    NonAsciiWord,
+    /// Failed to parse a coordinate number token.
+    InvalidNumber,
+    /// Expected a numeric coordinate value for the given axis.
+    ExpectedNumber(Axis),
+    /// Expected a geometry type keyword inside `GEOMETRYCOLLECTION`.
+    ExpectedWordInCollection,
+    /// Unexpected keyword before `(` or `EMPTY` (only `Z`, `M`, `ZM` are valid).
+    UnexpectedDimensionWord,
+    /// Input ended prematurely before completing the geometry.
+    UnexpectedEof,
+    /// Expected `(` or `EMPTY` after geometry header.
+    MissingOpenParen,
+    /// Expected `)` to close coordinate list or geometry body.
+    MissingCloseParen,
+    /// Trailing tokens appeared after a complete top-level geometry.
+    UnexpectedTrailingInput,
+    /// `GEOMETRYCOLLECTION` nesting exceeded `MAX_WKT_DEPTH` (64).
+    MaxDepthExceeded,
+    /// Malformed PostGIS EWKT `SRID=<u32>;` prefix.
+    InvalidSrid,
+    /// Unexpected character in WKT token stream.
+    UnexpectedChar,
+}
+
+/// Error returned by WKT/EWKT parsing and type inference, carrying the 0-based byte offset.
+@derive(Copy, Eq, Show)
+pub struct WktError {
+    pub byte_offset: u64,
+    pub kind: WktErrorKind,
+}
+
+/// Human-readable description of a `WktError`.
+pub fn WktError.format(e: WktError) -> str {
+    "WKT error at byte ${e.byte_offset}: ${e.kind}"
+}
+
+/// Specific reason a WKB or EWKB binary buffer failed validation or decoding.
+@derive(Copy, Eq, Show)
+pub enum WkbErrorKind {
+    /// Input ended before the expected header, SRID, count, or coordinate bytes.
+    UnexpectedEof,
+    /// Byte-order tag was neither `0x00` (XDR/big-endian) nor `0x01` (NDR/little-endian).
+    InvalidByteOrder,
+    /// Geometry type word did not correspond to a valid ISO WKB or PostGIS EWKB type `1..=7`.
+    InvalidGeometryType,
+    /// A child inside `MultiPoint`, `MultiLineString`, or `MultiPolygon` had the wrong geometry type.
+    UnexpectedChildType,
+    /// A child inside a homogeneous `Multi*` geometry had a different `Dimension` than its parent.
+    DimensionMismatch,
+    /// `GeometryCollection` nesting exceeded `max_depth`.
+    MaxDepthExceeded,
+    /// Cumulative coordinate count exceeded `max_coords`.
+    MaxCoordsExceeded,
+    /// Extra bytes remained after decoding a complete top-level WKB geometry.
+    TrailingBytes,
+    /// Invalid hexadecimal digit or odd hex length in `from_wkb_hex`.
+    InvalidHex,
+}
+
+/// Error returned by WKB/EWKB validation, decoding, and hex parsing.
+@derive(Copy, Eq, Show)
+pub struct WkbError {
+    pub byte_offset: u64,
+    pub kind: WkbErrorKind,
+}
+
+/// Human-readable description of a `WkbError`.
+pub fn WkbError.format(e: WkbError) -> str {
+    "WKB error at byte ${e.byte_offset}: ${e.kind}"
+}
+
+/// Specific reason a GeoJSON conversion failed.
+@derive(Copy, Eq, Show)
+pub enum GeoJsonErrorKind {
+    /// Underlying RFC 8259 JSON syntax error.
+    InvalidJson,
+    /// Root or child geometry was not a JSON object.
+    ExpectedObject,
+    /// Missing or non-string `"type"` member.
+    MissingType,
+    /// `"type"` was not one of the 7 RFC 7946 Geometry types.
+    UnsupportedType,
+    /// Missing `"coordinates"` or `"geometries"` member.
+    MissingCoordinates,
+    /// Expected a JSON array at the current nesting level.
+    ExpectedArray,
+    /// Position array had fewer than 2 numbers or a non-numeric element.
+    InvalidPosition,
+    /// Position dimensions disagreed within a geometry.
+    DimensionMismatch,
+    /// Coordinate contained `NaN` or `±Infinity`, which RFC 7946 / JSON forbids.
+    NonFiniteCoord,
+    /// Nested `GeometryCollection` exceeded `max_depth` (64).
+    MaxDepthExceeded,
+}
+
+/// Error returned by GeoJSON encoding and decoding.
+@derive(Copy, Eq, Show)
+pub struct GeoJsonError {
+    pub byte_offset: u64,
+    pub kind: GeoJsonErrorKind,
+}
+
+/// Human-readable description of a `GeoJsonError`.
+pub fn GeoJsonError.format(e: GeoJsonError) -> str {
+    "GeoJSON error at byte ${e.byte_offset}: ${e.kind}"
+}
