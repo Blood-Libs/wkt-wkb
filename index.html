@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wkt-wkb | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="wkt-wkb (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON brid">
+  <link rel="canonical" href="https://blood-libs.github.io/wkt-wkb/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="wkt-wkb | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="wkt-wkb (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON brid">
+  <meta property="og:url" content="https://blood-libs.github.io/wkt-wkb/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="wkt-wkb | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="wkt-wkb (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON brid">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "wkt-wkb", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON bridge", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/wkt-wkb", "url": "https://blood-libs.github.io/wkt-wkb/", "license": "https://opensource.org/licenses/Apache-2.0", "keywords": ["blood", "blood-lang", "ewkb", "geospatial", "gis", "wasm32", "wkb", "wkt", "zero-unsafe"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">wkt-wkb</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/wkt-wkb" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>wkt-wkb</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON bridge</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>Apache-2.0</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">27/27 native passed</strong> (0.98s)</span><span>Upstream <strong>upstream Rust crate</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/wkt-wkb" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/wkt-wkb/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/wkt-wkb@v0.1.0 --name wkt_wkb</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;wkt_wkb&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 1.27x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:78.7%"></div></div><span class="bar-val">0.088 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">0.112 ms</span></div>
+              <p class="bench-note">354 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (Node v22 V8)</span>
+                <span class="bench-verdict is-blood">Blood 1.12x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:89.0%"></div></div><span class="bar-val">0.172 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">0.193 ms</span></div>
+              <p class="bench-note">222 iters per sample, 0 host imports, lower is faster.</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-41% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:59.1%"></div></div><span class="bar-val">201.2 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">340.8 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>28.0 KiB</strong> vs Rust 32.7 KiB (-14%)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-25% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:75.0%"></div></div><span class="bar-val">1656 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">2208 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">44361 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">3185413749449039018</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 5.05x / Rust 4.98x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">89212d6541da2acf9b50261560616bd19e437a1ca8098739e31e277d8f6cf47c</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 1.27× faster natively</strong> (<code>0.088 ms</code> vs <code>0.112 ms</code>) and <strong>Blood is 1.12× faster in WASM32</strong> (-14% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -41% native ELF, and -25% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Pure Blood <code>v0.0.26</code> geospatial geometry codecs implementing <strong>OGC Simple Features 1.2.1 WKT / PostGIS EWKT</strong>, <strong>ISO/IEC 13249-3 WKB / PostGIS EWKB</strong> (Little-Endian NDR &amp; Big-Endian XDR, binary &amp; hex), and an <strong>RFC 7946 GeoJSON</strong> bridge.</p>
+<ul><li><strong><code>caps: []</code> and <code>0 unsafe</code></strong> — 100% pure Blood using only <code>std</code>, zero host capabilities, zero C/FFI, and zero external dependencies.</li><li><strong>Native LLVM, BIR VM &amp; freestanding <code>wasm32-unknown-unknown</code></strong> — portable across every Blood target.</li><li><strong>Performance-first from day 1</strong> — zero-allocation ASCII case-insensitive WKT lexer over <code>[u8]</code> (no per-token <code>to_uppercase()</code>), compact <code>@derive(Copy)</code> <code>Coord</code>, single-buffer pre-allocated WKT (<code>std.text.Builder</code>) and WKB (<code>wkb_encoded_len</code>) encoders, <code>load_u32_le</code>/<code>load_u64_le</code> + <code>swap_bytes</code> decoding, anti-DoS pre-allocation bounds checks, and verified <code>@budget(max_heap_allocs: 0)</code> zero-allocation <code>validate_wkb</code> and <code>infer_type_bytes</code>.</li><li><strong>Full OGC + PostGIS interop</strong> — all 7 geometry types, <code>XY</code>/<code>XYZ</code>/<code>XYM</code>/<code>XYZM</code>, <code>EMPTY</code> geometries/rings/members, <code>POINT EMPTY</code> via <code>NaN</code> ordinates, ISO &amp; PostGIS <code>MULTIPOINT</code>, EWKT <code>SRID=&lt;u32&gt;;</code>, ISO <code>+1000/+2000/+3000</code> WKB codes, and PostGIS <code>0x80000000</code>/<code>0x40000000</code>/<code>0x20000000</code> EWKB flags + hex.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">sh</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy sh snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/wkt-wkb@v0.1.0 --name wkt_wkb</code></pre></div>
+<h2 id="doc-quick-start">Quick Start<a class="heading-anchor" href="#doc-quick-start" aria-label="Link to section">#</a></h2>
+<h3 id="doc-wkt-postgis-ewkt">WKT &amp; PostGIS EWKT<a class="heading-anchor" href="#doc-wkt-postgis-ewkt" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2"><span class="tok-com">// Parse WKT or PostGIS EWKT (case-insensitive, ISO or PostGIS MULTIPOINT)</span>
+<span class="tok-kw">let</span> g: wkt_wkb.Geometry = wkt_wkb.parse_ewkt(<span class="tok-str">&quot;SRID=4326;POLYGON Z ((0 0 1, 10 0 2, 10 10 3, 0 0 1))&quot;</span>)?
+<span class="tok-kw">assert</span> g.srid == .Some(<span class="tok-num">4326u32</span>)
+<span class="tok-kw">assert</span> g.dim == .XYZ
+<span class="tok-kw">assert</span> g.coord_count() == <span class="tok-num">4u64</span>
+
+<span class="tok-kw">let</span> wkt: <span class="tok-type">str</span> = wkt_wkb.to_wkt(g)   <span class="tok-com">// &quot;POLYGON Z((0 0 1,10 0 2,10 10 3,0 0 1))&quot;</span>
+<span class="tok-kw">let</span> ewkt: <span class="tok-type">str</span> = wkt_wkb.to_ewkt(g) <span class="tok-com">// &quot;SRID=4326;POLYGON Z((0 0 1,10 0 2,10 10 3,0 0 1))&quot;</span>
+
+<span class="tok-com">// Zero-allocation leading type/dimension inspection</span>
+<span class="tok-kw">let</span> (kind, dim) = wkt_wkb.infer_type(<span class="tok-str">&quot;MULTIPOINT ((10 40), EMPTY)&quot;</span>)?
+<span class="tok-kw">assert</span> kind == .MultiPoint &amp;&amp; dim == .XY
+
+<span class="tok-com">// Direct write into a reusable std.text.Builder</span>
+<span class="tok-kw">let</span> out: std.text.Builder = std.text.Builder.with_capacity(<span class="tok-num">128u64</span>)
+wkt_wkb.to_ewkt_into(g, <span class="tok-kw">mut</span> out)</code></pre></div>
+<h3 id="doc-iso-wkb-postgis-ewkb-binary-hex">ISO WKB &amp; PostGIS EWKB (Binary &amp; Hex)<a class="heading-anchor" href="#doc-iso-wkb-postgis-ewkb-binary-hex" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-kw">let</span> pt: wkt_wkb.Geometry = wkt_wkb.Geometry.point(wkt_wkb.Coord.xy(<span class="tok-num">1.0</span>, <span class="tok-num">2.0</span>)).with_srid(<span class="tok-num">4326u32</span>)
+
+<span class="tok-com">// Encode ISO WKB (NDR / XDR) or PostGIS EWKB (preserves SRID)</span>
+<span class="tok-kw">let</span> iso_le: <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt; = wkt_wkb.to_wkb(pt, .Little)
+<span class="tok-kw">let</span> ewkb_hex: <span class="tok-type">str</span> = wkt_wkb.to_ewkb_hex(pt, .Little)
+<span class="tok-kw">assert</span> ewkb_hex == <span class="tok-str">&quot;0101000020E6100000000000000000F03F0000000000000040&quot;</span>
+
+<span class="tok-com">// Zero-allocation validation (@budget(max_heap_allocs: 0)) before decoding</span>
+wkt_wkb.validate_wkb(iso_le.view_of())?
+
+<span class="tok-com">// Decode binary or hex (ISO WKB and PostGIS EWKB auto-detected)</span>
+<span class="tok-kw">let</span> back: wkt_wkb.Geometry = wkt_wkb.from_wkb_hex(ewkb_hex)?
+<span class="tok-kw">assert</span> wkt_wkb.geom_eq(pt, back)</code></pre></div>
+<h3 id="doc-geojson-bridge-rfc-7946">GeoJSON Bridge (RFC 7946)<a class="heading-anchor" href="#doc-geojson-bridge-rfc-7946" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-4" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-4"><span class="tok-kw">let</span> poly: wkt_wkb.Geometry = wkt_wkb.parse_wkt(<span class="tok-str">&quot;POLYGON((0 0, 10 0, 10 10, 0 0))&quot;</span>)?
+<span class="tok-kw">let</span> json: <span class="tok-type">str</span> = wkt_wkb.to_geojson(poly)?
+<span class="tok-kw">let</span> decoded: wkt_wkb.Geometry = wkt_wkb.from_geojson(json)?
+<span class="tok-kw">assert</span> wkt_wkb.geom_eq(poly, decoded)</code></pre></div>
+<h2 id="doc-architecture">Architecture<a class="heading-anchor" href="#doc-architecture" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>File</th><th>Responsibility</th></tr></thead><tbody><tr><td><code>types.blood</code></td><td><code>Dimension</code>, <code>GeometryType</code>, <code>Endian</code>, <code>Coord</code>, <code>BBox</code>, <code>GeometryKind</code>, <code>Geometry</code>, <code>bbox()</code>, <code>coord_count()</code>, <code>is_empty()</code>, <code>geom_eq</code>, and zero-alloc <code>WktError</code>/<code>WkbError</code>/<code>GeoJsonError</code></td></tr><tr><td><code>wkt.blood</code></td><td>Zero-alloc ASCII <code>[u8]</code> WKT/EWKT lexer &amp; recursive-descent parser (<code>MAX_WKT_DEPTH = 64</code>), <code>infer_type_bytes</code>, and <code>std.text.Builder</code> writers (<code>to_wkt</code>, <code>to_ewkt</code>, <code>to_wkt_into</code>, <code>to_ewkt_into</code>)</td></tr><tr><td><code>wkb.blood</code></td><td>ISO WKB &amp; PostGIS EWKB decoder/encoder (NDR &amp; XDR), anti-DoS <code>WkbLimits</code>, exact <code>wkb_encoded_len</code>/<code>ewkb_encoded_len</code>, hex codec, and <code>@budget(max_heap_allocs: 0)</code> <code>validate_wkb</code></td></tr><tr><td><code>geojson.blood</code></td><td>RFC 7946 <code>to_geojson</code>/<code>to_geojson_into</code> (<code>std.json.Writer</code>) and <code>from_geojson</code>/<code>from_geojson_bytes</code> (<code>std.json.Value</code>)</td></tr></tbody></table></div>
+<h2 id="doc-parity-coverage-matrix">Parity &amp; Coverage Matrix<a class="heading-anchor" href="#doc-parity-coverage-matrix" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Feature</th><th><code>georust/wkt</code></th><th><code>wkt_wkb</code> (<code>v0.1.0</code>)</th><th>Notes</th></tr></thead><tbody><tr><td>All 7 OGC geometry types (<code>Point</code>..<code>GeometryCollection</code>)</td><td>Yes</td><td>Yes</td><td>Plus <code>LINEARRING</code> alias</td></tr><tr><td>Dimensions <code>XY</code>, <code>XYZ</code>, <code>XYM</code>, <code>XYZM</code> (spaced &amp; fused <code>POINTZ</code>)</td><td>Yes</td><td>Yes</td><td>Zero-alloc ASCII keyword matching on <code>[u8]</code></td></tr><tr><td><code>EMPTY</code> geometries, rings, and collection members</td><td>Yes</td><td>Yes</td><td>Lossless roundtrip (<code>POLYGON((...),EMPTY)</code>, <code>MULTIPOINT((1 2),EMPTY)</code>)</td></tr><tr><td><code>MULTIPOINT</code> ISO parens, PostGIS flat, and mixed syntax</td><td>Yes</td><td>Yes</td><td>Canonical output uses ISO <code>((x y),...)</code></td></tr><tr><td>Non-finite floats (<code>NaN</code>, <code>inf</code>, <code>-inf</code>, <code>Infinity</code>) in WKT</td><td>Yes</td><td>Yes</td><td><code>std.text.push_f64_shortest_compact</code> + <code>std.num.parse_f64_bytes</code></td></tr><tr><td><code>GEOMETRYCOLLECTION</code> nesting guard</td><td>Yes (128)</td><td>Yes (64)</td><td>Exact <code>MAX_WKT_DEPTH = 64</code></td></tr><tr><td><code>infer_type</code> / <code>infer_type_bytes</code></td><td>Yes</td><td>Yes</td><td>Verified <code>@budget(max_heap_allocs: 0)</code></td></tr><tr><td>PostGIS EWKT (<code>SRID=&lt;u32&gt;;...</code>, <code>to_ewkt</code>, <code>parse_ewkt</code>)</td><td>No</td><td>Built-in</td><td>Case-insensitive <code>SRID</code>, <code>to_wkt</code> strips SRID</td></tr><tr><td>ISO WKB binary codec (NDR/LE &amp; XDR/BE, <code>+1000/+2000/+3000</code>)</td><td>Separate crate</td><td>Built-in</td><td>Single-allocation encode via <code>wkb_encoded_len</code></td></tr><tr><td>PostGIS EWKB binary &amp; hex (<code>Z</code>/<code>M</code>/<code>SRID</code> flags, <code>POINT EMPTY</code> NaN)</td><td>Separate crate</td><td>Built-in</td><td>Anti-DoS count-bomb guards before allocation</td></tr><tr><td>Zero-allocation <code>validate_wkb</code></td><td>Separate crate</td><td>Built-in</td><td>Verified <code>@budget(max_heap_allocs: 0)</code> + fuzz parity with <code>from_wkb</code></td></tr><tr><td>RFC 7946 GeoJSON bridge (<code>to_geojson</code>, <code>from_geojson</code>)</td><td>Separate crate</td><td>Built-in</td><td>Rejects non-finite coords; <code>MAX_GEOJSON_DEPTH = 64</code></td></tr><tr><td>Rust <code>geo-types</code> / <code>geo-traits</code> / <code>serde</code> / <code>wkt!</code> macro</td><td>Rust-only</td><td>N/A</td><td>Native Blood structs/enums; use <code>std.json</code> for JSON</td></tr></tbody></table></div>
+<h3 id="doc-known-limitations">Known Limitations<a class="heading-anchor" href="#doc-known-limitations" aria-label="Link to section">#</a></h3>
+<ul><li><strong>GeoJSON Feature / FeatureCollection:</strong> <code>geojson.blood</code> bridges the 7 RFC 7946 Geometry objects (<code>Point</code>..<code>GeometryCollection</code>); <code>Feature</code> / <code>FeatureCollection</code> wrappers and GeoJSON <code>&quot;bbox&quot;</code>/<code>&quot;crs&quot;</code> properties are not parsed.</li><li><strong>GeoJSON <code>XYM</code> coordinates:</strong> Per RFC 7946 §3.1.1 (where the 3rd position element is strictly altitude/Z), <code>to_geojson</code> emits <code>XYM</code> coordinates as 2D <code>[x, y]</code>, while <code>XY</code>, <code>XYZ</code>, and <code>XYZM</code> preserve all 2, 3, and 4 ordinates.</li><li><strong>SQL/MM curved geometries:</strong> Curved/TIN/PolyhedralSurface types (<code>CircularString</code>, <code>CompoundCurve</code>, <code>CurvePolygon</code>, <code>MultiCurve</code>, <code>MultiSurface</code>, <code>TIN</code>, <code>PolyhedralSurface</code>) are outside OGC Simple Features 1.2.1 and are rejected cleanly as invalid types.</li></ul>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against upstream Rust crate using identical fixtures, identical FNV-1a 64-bit output checksums (<code>3185413749449039018</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 100 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 55-wkt-wkb Benchmark Workload (OGC Simple Features WKT Parse &amp; Canonical Geometry Fold)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">0.088 ms/call</td><td class="num">0.112 ms/call</td><td><strong>Blood 1.27× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">1656 KiB</td><td class="num">2208 KiB</td><td>-25%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">201.3 KiB</td><td class="num">340.8 KiB</td><td>-41%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">2.0s</td><td class="num">5.6s</td><td>2.8× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">0.172 ms/call</td><td class="num">0.193 ms/call</td><td><strong>Blood 1.12× faster</strong></td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">74.1 KiB / <strong>30.4 KiB</strong></td><td class="num">77.5 KiB / 33.0 KiB</td><td>-8% gzip</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">47.3 KiB / <strong>28.0 KiB</strong></td><td class="num">60.6 KiB / 32.7 KiB</td><td>-14% gzip</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=27 executed=27 passed=27 failed=0 skipped=0 refused=0</code> (0.98s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 1.27× faster natively</strong> (<code>0.088 ms</code> vs <code>0.112 ms</code>) and <strong>Blood is 1.12× faster in WASM32</strong> (-14% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -41% native ELF, and -25% Peak RSS.</p></blockquote>
+<h2 id="doc-license">License<a class="heading-anchor" href="#doc-license" aria-label="Link to section">#</a></h2>
+<p>Licensed under the <a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/LICENSE" rel="noopener">Apache License, Version 2.0</a>. See <a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/NOTICE.md" rel="noopener">NOTICE.md</a> for upstream attribution and specification credits.</p></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">9 Blood files, 3,860 LOC, 32 public functions, and 22 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 8 of 8 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="geojson.blood pub fn to_geojson_into(geom: geometry, mut w: std.json.writer) pub fn to_geojson(geom: geometry) -&gt; str fails pub fn from_geojson_bytes(bytes: [u8]) -&gt; geometry fails pub fn from_geojson(text: str) -&gt; geometry fails pub const max_geojson_depth"><summary><span class="mod-file">geojson.blood</span><span class="mod-meta mod-hide-sm">377 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">4 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MAX_GEOJSON_DEPTH</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_geojson_into(geom: Geometry, <span class="tok-kw">mut</span> w: std.json.Writer)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_geojson(geom: Geometry) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> from_geojson_bytes(bytes: [<span class="tok-type">u8</span>]) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> from_geojson(text: <span class="tok-type">str</span>) -&gt; Geometry <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/geojson.blood" rel="noopener">View geojson.blood on GitHub</a></p></div></details><details class="module-row" data-search="types.blood pub fn f64_eq_reflexive(a: f64, b: f64) -&gt; bool pub fn coord_eq(a: coord, b: coord) -&gt; bool pub fn geom_eq(a: geometry, b: geometry) -&gt; bool pub enum dimension pub enum geometrytype pub enum endian pub struct coord pub struct bbox pub enum geometrykind pub struct geometry pub enum axis pub enum wkterrorkind pub struct wkterror pub enum wkberrorkind pub struct wkberror pub enum geojsonerrorkind pub struct geojsonerror"><summary><span class="mod-file">types.blood</span><span class="mod-meta mod-hide-sm">747 LOC</span><span class="mod-meta mod-hide-sm">14 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> Dimension</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> GeometryType</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> Endian</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Coord</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> BBox</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> GeometryKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Geometry</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> Axis</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> WktErrorKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WktError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> WkbErrorKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WkbError</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> GeoJsonErrorKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> GeoJsonError</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> f64_eq_reflexive(a: <span class="tok-type">f64</span>, b: <span class="tok-type">f64</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> coord_eq(a: Coord, b: Coord) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> geom_eq(a: Geometry, b: Geometry) -&gt; <span class="tok-type">bool</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/types.blood" rel="noopener">View types.blood on GitHub</a></p></div></details><details class="module-row" data-search="wkb.blood pub fn validate_wkb_with_limits(bytes: [u8], limits: wkblimits) pub fn validate_wkb(bytes: [u8]) pub fn from_wkb_prefix(bytes: [u8], limits: wkblimits) -&gt; (geometry, u64) fails pub fn from_wkb_with_limits(bytes: [u8], limits: wkblimits) -&gt; geometry fails pub fn from_wkb(bytes: [u8]) -&gt; geometry fails pub fn wkb_encoded_len(geom: geometry) -&gt; u64 pub fn ewkb_encoded_len(geom: geometry) -&gt; u64 pub fn to_wkb_into(geom: geometry, endian: endian, mut out: vec&lt;u8&gt;) pub fn to_ewkb_into(geom: geometry, endian: endian, mut out: vec&lt;u8&gt;) pub fn to_wkb(geom: geometry, endian: endian) -&gt; vec&lt;u8&gt; pub fn to_ewkb(geom: geometry, endian: endian) -&gt; vec&lt;u8&gt; pub fn to_wkb_hex(geom: geometry, endian: endian) -&gt; str pub fn to_ewkb_hex(geom: geometry, endian: endian) -&gt; str pub fn from_wkb_hex_bytes(hex: [u8]) -&gt; geometry fails pub fn from_wkb_hex(hex: str) -&gt; geometry fails pub const ewkb_z_flag pub const ewkb_m_flag pub const ewkb_srid_flag pub const default_max_wkb_depth pub const default_max_wkb_coords pub struct wkblimits"><summary><span class="mod-file">wkb.blood</span><span class="mod-meta mod-hide-sm">735 LOC</span><span class="mod-meta mod-hide-sm">6 types</span><span class="mod-meta">15 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> EWKB_Z_FLAG</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> EWKB_M_FLAG</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> EWKB_SRID_FLAG</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DEFAULT_MAX_WKB_DEPTH</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> DEFAULT_MAX_WKB_COORDS</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> WkbLimits</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> validate_wkb_with_limits(bytes: [<span class="tok-type">u8</span>], limits: WkbLimits)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> validate_wkb(bytes: [<span class="tok-type">u8</span>])</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> from_wkb_prefix(bytes: [<span class="tok-type">u8</span>], limits: WkbLimits) -&gt; (Geometry, <span class="tok-type">u64</span>) <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> from_wkb_with_limits(bytes: [<span class="tok-type">u8</span>], limits: WkbLimits) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> from_wkb(bytes: [<span class="tok-type">u8</span>]) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> wkb_encoded_len(geom: Geometry) -&gt; <span class="tok-type">u64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> ewkb_encoded_len(geom: Geometry) -&gt; <span class="tok-type">u64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_wkb_into(geom: Geometry, endian: Endian, <span class="tok-kw">mut</span> out: <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt;)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_ewkb_into(geom: Geometry, endian: Endian, <span class="tok-kw">mut</span> out: <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt;)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_wkb(geom: Geometry, endian: Endian) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_ewkb(geom: Geometry, endian: Endian) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_wkb_hex(geom: Geometry, endian: Endian) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_ewkb_hex(geom: Geometry, endian: Endian) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> from_wkb_hex_bytes(hex: [<span class="tok-type">u8</span>]) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> from_wkb_hex(hex: <span class="tok-type">str</span>) -&gt; Geometry <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/wkb.blood" rel="noopener">View wkb.blood on GitHub</a></p></div></details><details class="module-row" data-search="wkt.blood pub fn parse_wkt_bytes(bytes: [u8]) -&gt; geometry fails pub fn parse_wkt(input: str) -&gt; geometry fails pub fn parse_ewkt_bytes(bytes: [u8]) -&gt; geometry fails pub fn parse_ewkt(input: str) -&gt; geometry fails pub fn infer_type_bytes(bytes: [u8]) -&gt; (geometrytype, dimension) fails pub fn infer_type(input: str) -&gt; (geometrytype, dimension) fails pub fn to_wkt_into(geom: geometry, mut out: std.text.builder) pub fn to_ewkt_into(geom: geometry, mut out: std.text.builder) pub fn to_wkt(geom: geometry) -&gt; str pub fn to_ewkt(geom: geometry) -&gt; str pub const max_wkt_depth"><summary><span class="mod-file">wkt.blood</span><span class="mod-meta mod-hide-sm">778 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">10 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> MAX_WKT_DEPTH</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_wkt_bytes(bytes: [<span class="tok-type">u8</span>]) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_wkt(input: <span class="tok-type">str</span>) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_ewkt_bytes(bytes: [<span class="tok-type">u8</span>]) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_ewkt(input: <span class="tok-type">str</span>) -&gt; Geometry <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> infer_type_bytes(bytes: [<span class="tok-type">u8</span>]) -&gt; (GeometryType, Dimension) <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> infer_type(input: <span class="tok-type">str</span>) -&gt; (GeometryType, Dimension) <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_wkt_into(geom: Geometry, <span class="tok-kw">mut</span> out: std.text.Builder)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_ewkt_into(geom: Geometry, <span class="tok-kw">mut</span> out: std.text.Builder)</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_wkt(geom: Geometry) -&gt; <span class="tok-type">str</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_ewkt(geom: Geometry) -&gt; <span class="tok-type">str</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/wkt.blood" rel="noopener">View wkt.blood on GitHub</a></p></div></details><details class="module-row" data-search="geojson_tests.blood test suite"><summary><span class="mod-file">geojson_tests.blood</span><span class="mod-meta mod-hide-sm">141 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/geojson_tests.blood" rel="noopener">View geojson_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="property_tests.blood test suite"><summary><span class="mod-file">property_tests.blood</span><span class="mod-meta mod-hide-sm">254 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/property_tests.blood" rel="noopener">View property_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="wkb_tests.blood test suite"><summary><span class="mod-file">wkb_tests.blood</span><span class="mod-meta mod-hide-sm">407 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/wkb_tests.blood" rel="noopener">View wkb_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="wkt_tests.blood test suite"><summary><span class="mod-file">wkt_tests.blood</span><span class="mod-meta mod-hide-sm">421 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/wkt-wkb/blob/main/wkt_tests.blood" rel="noopener">View wkt_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>wkt_wkb</code> are documented in this file.</p>
+<h2 id="chg-010---2026-12-30">[0.1.0] - 2026-12-30<a class="heading-anchor" href="#chg-010---2026-12-30" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>OGC Simple Features 1.2.1 Geometry Model (<code>types.blood</code>):</strong></li><li><code>Dimension</code> (<code>XY</code>, <code>XYZ</code>, <code>XYM</code>, <code>XYZM</code>), <code>GeometryType</code> (7 OGC types), compact <code>@derive(Copy)</code> <code>Coord { x, y, z, m }</code>, <code>BBox { min_x, min_y, max_x, max_y }</code>, <code>Endian</code> (<code>Big</code>/XDR, <code>Little</code>/NDR), <code>GeometryKind</code>, and <code>Geometry { dim, srid, kind }</code>.</li><li>Structural utilities: <code>bbox()</code>, <code>coord_count()</code>, <code>is_empty()</code>, <code>geometry_type()</code>, <code>coord_eq</code>, <code>geom_eq</code> (NaN-reflexive), and zero-allocation <code>@derive(Copy)</code> error types (<code>WktError</code>, <code>WkbError</code>, <code>GeoJsonError</code>) with byte offsets and <code>.format()</code>.</li><li><strong>WKT &amp; PostGIS EWKT Parser, Type Inferrer &amp; Writer (<code>wkt.blood</code>):</strong></li><li>Zero-allocation ASCII case-insensitive lexer/parser over <code>[u8]</code> (<code>parse_wkt</code>, <code>parse_wkt_bytes</code>, <code>parse_ewkt</code>, <code>parse_ewkt_bytes</code>), supporting all 7 OGC geometry types, <code>LINEARRING</code> alias, spaced (<code>POINT Z</code>) and fused (<code>POINTZ</code>) dimension suffixes, <code>EMPTY</code> geometries/rings/members, both ISO <code>MULTIPOINT ((10 40), EMPTY)</code> and PostGIS <code>MULTIPOINT (10 40, 40 30)</code> syntax, EWKT <code>SRID=&lt;u32&gt;;</code> prefix, scientific/signed/non-finite numbers, and <code>MAX_WKT_DEPTH = 64</code> guard.</li><li>Zero-allocation <code>infer_type</code> / <code>infer_type_bytes</code> verified with <code>@budget(max_heap_allocs: 0)</code>.</li><li>Canonical compact WKT/EWKT writer (<code>to_wkt</code>, <code>to_ewkt</code>, <code>to_wkt_into</code>, <code>to_ewkt_into</code>) writing directly into a pre-allocated <code>std.text.Builder</code>.</li><li><strong>ISO WKB &amp; PostGIS EWKB Binary &amp; Hex Codecs (<code>wkb.blood</code>):</strong></li><li>Full NDR (Little-Endian <code>0x01</code>) and XDR (Big-Endian <code>0x00</code>) decoder (<code>from_wkb</code>, <code>from_wkb_with_limits</code>, <code>from_wkb_prefix</code>, <code>from_wkb_hex</code>, <code>from_wkb_hex_bytes</code>) supporting both ISO WKB codes (<code>1..7</code>, <code>+1000</code>/<code>+2000</code>/<code>+3000</code>) and PostGIS EWKB flags (<code>0x80000000</code> Z, <code>0x40000000</code> M, <code>0x20000000</code> SRID + <code>u32</code>), plus hybrid ISO+EWKB combinations and <code>POINT EMPTY</code> via canonical <code>NaN</code> ordinates.</li><li>Anti-DoS bounds checking (<code>WkbLimits { max_depth: 64, max_coords: 16_777_216 }</code>) validating counts against remaining bytes <em>before</em> any <code>Vec.with_capacity</code> allocation.</li><li>Single-allocation encoders (<code>to_wkb</code>, <code>to_ewkb</code>, <code>to_wkb_into</code>, <code>to_ewkb_into</code>, <code>to_wkb_hex</code>, <code>to_ewkb_hex</code>) backed by exact <code>wkb_encoded_len</code> / <code>ewkb_encoded_len</code>.</li><li>Zero-allocation binary validator (<code>validate_wkb</code>, <code>validate_wkb_with_limits</code>) verified with <code>@budget(max_heap_allocs: 0)</code> and differential parity against <code>from_wkb</code>.</li><li><strong>RFC 7946 GeoJSON Bridge (<code>geojson.blood</code>):</strong></li><li><code>to_geojson</code>, <code>to_geojson_into</code> (via <code>std.json.Writer</code>), and <code>from_geojson</code>, <code>from_geojson_bytes</code> (via <code>std.json.Value</code>) covering all 7 OGC geometry types, <code>XY</code>/<code>XYZ</code>/<code>XYZM</code> positions, empty geometries, non-finite coordinate rejection, and <code>MAX_GEOJSON_DEPTH = 64</code> guard.</li><li><strong>Verification &amp; Test Suite:</strong></li><li>27 unit, conformance, security, zero-allocation (<code>@budget(max_heap_allocs: 0)</code>), and <code>std.Tape</code> property/fuzz tests porting key cases from <code>georust/wkt</code> plus full ISO WKB / PostGIS EWKB and GeoJSON test coverage.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Geospatial &amp; Geometry. Topics: blood, blood-lang, ewkb, geospatial, gis, wasm32, wkb, wkt, zero-unsafe.</p>
+        <div class="related-grid"><a class="pkg-card" href="../mvt-polyline/"><div class="pkg-card-top"><span class="pkg-name">mvt-polyline</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Mapbox Vector Tiles v2.1 (MVT) codec, Google Encoded Polyline 5/6, and Slippy Map XYZ/Quadkey/Mercator math</p></a><a class="pkg-card" href="../shapefile-dbf/"><div class="pkg-card-top"><span class="pkg-name">shapefile-dbf</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">ESRI Shapefile (.shp/.shx) all 14 ShapeTypes + dBASE III/IV/VFP (.dbf) 9 field types reader, writer &amp; zero-alloc streaming parsers</p></a><a class="pkg-card" href="../las-lidar/"><div class="pkg-card-top"><span class="pkg-name">las-lidar</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc ASPRS LAS 1.0-1.4 LiDAR geospatial point-cloud codec: Point Formats 0-10, VLR/EVLR, GeoTIFF GeoKeyDirectory, WKT CRS &amp; canonical writer</p></a><a class="pkg-card" href="../geo-rstar/"><div class="pkg-card-top"><span class="pkg-name">geo-rstar</span><span class="pkg-ver">v0.2.1</span></div><p class="pkg-desc">2D geospatial algorithms, WGS84 geodesics, GeoJSON/WKT, and R*-tree spatial index</p></a><a class="pkg-card" href="../geohash-olc/"><div class="pkg-card-top"><span class="pkg-name">geohash-olc</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Geohash, Google Open Location Code (Plus Codes), Bing Quadkey, and Slippy Map Web Mercator spatial grid codecs</p></a><a class="pkg-card" href="../mgrs-utm/"><div class="pkg-card-top"><span class="pkg-name">mgrs-utm</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">Zero-alloc WGS84 UTM, UPS, MGRS (NGA TM 8358.2), Maidenhead QTH grid locator, and DMS geodetic coordinate codecs</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../phf/"><span class="pager-dir">Previous package</span><span class="pager-name">phf</span></a><a class="next" href="../ssh-key/"><span class="pager-dir">Next package</span><span class="pager-name">ssh-key</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: Apache-2.0.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>

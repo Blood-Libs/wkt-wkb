@@ -1,0 +1,25 @@
+# wkt-wkb (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) OGC Simple Features WKT/EWKT and ISO/PostGIS WKB/EWKB geospatial codecs with GeoJSON bridge
+
+- Version: v0.1.0
+- Package name: wkt_wkb
+- Install: `blood pkg add github:Blood-Libs/wkt-wkb@v0.1.0 --name wkt_wkb`
+- License: Apache-2.0
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Geospatial & Geometry
+- Repository: https://github.com/Blood-Libs/wkt-wkb
+- Docs: https://blood-libs.github.io/wkt-wkb/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 0.088 ms vs Rust 0.112 ms (1.27x Rust/Blood)
+- WASM32: Blood 0.172 ms vs Rust 0.193 ms
+- Native ELF: Blood 201.2 KiB vs Rust 340.8 KiB (-41%)
+- Peak RSS: Blood 1656 KiB vs Rust 2208 KiB (-25%)
+
+## Modules (4 source files, 3860 LOC, 32 pub fn)
+- `geojson.blood` (377 LOC, 4 pub fn, 1 pub types)
+- `types.blood` (747 LOC, 3 pub fn, 14 pub types)
+- `wkb.blood` (735 LOC, 15 pub fn, 6 pub types)
+- `wkt.blood` (778 LOC, 10 pub fn, 1 pub types)
